@@ -275,6 +275,29 @@ func TestPeerCredDecodeRefusals(t *testing.T) {
 	if _, err := UnmarshalPeerCred(big); err == nil {
 		t.Error("263 bytes accepted")
 	}
+	// A value with a longer head than its encoding needs (found by FuzzPeerCred): exp, v, the id
+	// and the relay URL each spelled a second way.
+	m = base()
+	m[3], m[5] = "https://hub.agentnetwork.org.cn/", uint64(0x30303030)
+	raw = marshalAnyMap(t, m)
+	for _, c := range []struct{ name, from, to string }{
+		{"exp in nine bytes", "051a30303030", "051b0000000030303030"},
+		{"v in two bytes", "0101", "011801"},
+		{"id with a three-byte length", "025820", "02590020"},
+		{"relay with a two-byte length", "037820", "03790020"},
+	} {
+		from, _ := hex.DecodeString(c.from)
+		to, _ := hex.DecodeString(c.to)
+		if bytes.Count(raw, from) != 1 {
+			t.Fatalf("%s: %x not once in %x", c.name, from, raw)
+		}
+		if _, err := UnmarshalPeerCred(raw); err != nil {
+			t.Fatalf("%s: the base is refused: %v", c.name, err)
+		}
+		if _, err := UnmarshalPeerCred(bytes.Replace(raw, from, to, 1)); err == nil {
+			t.Errorf("%s accepted", c.name)
+		}
+	}
 }
 
 func TestPeerCredMarshalRefuses(t *testing.T) {
