@@ -2130,11 +2130,11 @@ Authentication: relayauth push in each sub frame (no X-ANet-AID/TS/Seq/Sig on th
 
 Request: WebSocket upgrade (RFC 6455), Sec-WebSocket-Protocol: anet.push.v4, X-ANet-Wire: 4, User-Agent: anet/<version>, no cookies; frames in ws_frames.push
 
-Response: 101 with the same subprotocol; otherwise a wire-3 error body (426 without an upgrade)
+Response: 101 with the same subprotocol; otherwise a wire-3 error body with the status that reasons.hub fixes for its code (no route overrides it), checked in this order: 426 wire_too_old for an older or absent X-ANet-Wire (with required_wire and required_anet), 400 wire_too_new for a newer one; 400 bad_request for a request that is not a WebSocket upgrade or does not offer anet.push.v4, and for one that carries any of X-ANet-AID/TS/Seq/Sig; then 429 rate_limited or 503 overloaded, each with Retry-After
 
-Codes: `wire_too_old`, `wire_too_new`, `rate_limited`, `overloaded`.
+Codes: `wire_too_old`, `wire_too_new`, `bad_request`, `rate_limited`, `overloaded`.
 
-served on the hub's TLS listener (8443) and through nginx 443; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1).
+served on the hub's TLS listener (8443) and through nginx 443; a method other than GET is 404 not_found before any other check; a missing upgrade (typically a proxy that strips Upgrade) is 400 bad_request, never 426, so that it never tells a node to update; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1).
 
 #### `GET /v4/watch`
 
@@ -2142,11 +2142,11 @@ Authentication: none (anonymous side). Side: anonymous.
 
 Request: WebSocket upgrade, Sec-WebSocket-Protocol: anet.watch.v4, X-ANet-Wire: 4, made by the anonymous-side client; frames in ws_frames.watch
 
-Response: 101 with the same subprotocol; otherwise a wire-3 error body
+Response: 101 with the same subprotocol; otherwise a wire-3 error body with the status that reasons.hub fixes for its code (no route overrides it): 426 wire_too_old for an older or absent X-ANet-Wire (with required_wire and required_anet), 400 wire_too_new for a newer one; 400 bad_request for a request that is not a WebSocket upgrade or does not offer anet.watch.v4; 400 identity_headers_not_allowed for one that carries any of X-ANet-AID/TS/Seq/Sig; 429 rate_limited or 503 overloaded (the watch budget), each with Retry-After
 
-Codes: `identity_headers_not_allowed`, `wire_too_old`, `wire_too_new`, `rate_limited`, `overloaded`.
+Codes: `identity_headers_not_allowed`, `wire_too_old`, `wire_too_new`, `bad_request`, `rate_limited`, `overloaded`.
 
-one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes (connectivity v2 §3.2).
+one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes; a method other than GET is 404 not_found before any other check; a missing upgrade is 400 bad_request, never 426; a node that cannot open a watch, or whose watch closes 4503, uses POST /relay/status (connectivity v2 §3.2).
 
 #### `POST /v4/mailbox/standby`
 
@@ -2551,12 +2551,12 @@ Frame `notice_req` from node:
 | Close code | Meaning |
 |---|---|
 | 1000 | normal close by the node |
-| 4000 | normal close by the hub, after bye |
+| 4000 | normal close by the hub that asks for no back-off; not used on push by hub 0.4.0, and never after bye |
 | 4400 | bad frame |
 | 4401 | every subscription failed, or no valid sub within 10 s of hello |
 | 4408 | silence beyond 60 s |
 | 4429 | rate limited |
-| 4503 | overloaded or shutting down |
+| 4503 | overloaded or shutting down: always after bye overloaded or shutdown, so that the close code alone asks for back-off; a 4503 without a preceding bye is treated as a bye without retry_after |
 | 1009 | frame above the size limit of its direction |
 
 Reasons: `bad_frame`, `unauthorized`, `ts_stale`, `replayed`, `unknown_aid`, `bad_authority`, `sub_limit`, `not_subscribed`, `overloaded`, `shutdown`, `rate_limited`, `bad_ack_item`.
@@ -2617,7 +2617,7 @@ Frame `err` from hub:
 | 4401 | no watch frame within 10 s of hello |
 | 4408 | silence beyond 60 s |
 | 4429 | rate limited |
-| 4503 | overloaded or shutting down |
+| 4503 | overloaded or shutting down (the watch channel has no bye), or the first answer for the via_hub row cannot be given (the peer does not answer, or answers an error), in which case no status is sent; the node then uses POST /relay/status, which answers home_unreachable as before |
 | 1009 | frame above the size limit |
 
 Reasons: `bad_frame`, `bad_status_query`, `rate_limited`, `overloaded`, `shutdown`.
@@ -3003,8 +3003,8 @@ Hub (wire 4):
 | `bad_authority` | 403 | push | sub names an authority that is not one of this hub's (SR-1) |
 | `sub_limit` | 429 | push | 64 subscriptions on one push connection |
 | `not_subscribed` | 400 | push | ack, defer, redo or notice_req for an AID the connection does not carry |
-| `overloaded` | 503 | push | the hub sheds connections; carries retry_after or Retry-After |
-| `shutdown` | 503 | push | the hub is stopping (bye) |
+| `overloaded` | 503 | push | the hub sheds connections; carries retry_after or Retry-After; on push the bye is followed by close 4503 |
+| `shutdown` | 503 | push | the hub is stopping (bye); on push the bye is followed by close 4503 |
 | `not_witness` | 403 | push | notice_error at a hub that is not the AID's witness (a standby) |
 | `standby_is_witness` | 409 | standby | the KEL's witness is this hub: it takes /register |
 | `standby_witness_not_member` | 403 | standby | the KEL's witness is not a roster hub with role mailbox |

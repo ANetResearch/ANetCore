@@ -2286,10 +2286,10 @@
         "auth": "relayauth push in each sub frame (no X-ANet-AID/TS/Seq/Sig on the upgrade)",
         "side": "signed",
         "request": {"raw": "WebSocket upgrade (RFC 6455), Sec-WebSocket-Protocol: anet.push.v4, X-ANet-Wire: 4, User-Agent: anet/<version>, no cookies; frames in ws_frames.push"},
-        "response": {"raw": "101 with the same subprotocol; otherwise a wire-3 error body (426 without an upgrade)"},
-        "reasons": ["wire_too_old", "wire_too_new", "rate_limited", "overloaded"],
+        "response": {"raw": "101 with the same subprotocol; otherwise a wire-3 error body with the status that reasons.hub fixes for its code (no route overrides it), checked in this order: 426 wire_too_old for an older or absent X-ANet-Wire (with required_wire and required_anet), 400 wire_too_new for a newer one; 400 bad_request for a request that is not a WebSocket upgrade or does not offer anet.push.v4, and for one that carries any of X-ANet-AID/TS/Seq/Sig; then 429 rate_limited or 503 overloaded, each with Retry-After"},
+        "reasons": ["wire_too_old", "wire_too_new", "bad_request", "rate_limited", "overloaded"],
         "owner": "CORE",
-        "note": "served on the hub's TLS listener (8443) and through nginx 443; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1)"
+        "note": "served on the hub's TLS listener (8443) and through nginx 443; a method other than GET is 404 not_found before any other check; a missing upgrade (typically a proxy that strips Upgrade) is 400 bad_request, never 426, so that it never tells a node to update; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1)"
       },
       {
         "method": "GET",
@@ -2297,10 +2297,10 @@
         "auth": "none (anonymous side)",
         "side": "anonymous",
         "request": {"raw": "WebSocket upgrade, Sec-WebSocket-Protocol: anet.watch.v4, X-ANet-Wire: 4, made by the anonymous-side client; frames in ws_frames.watch"},
-        "response": {"raw": "101 with the same subprotocol; otherwise a wire-3 error body"},
-        "reasons": ["identity_headers_not_allowed", "wire_too_old", "wire_too_new", "rate_limited", "overloaded"],
+        "response": {"raw": "101 with the same subprotocol; otherwise a wire-3 error body with the status that reasons.hub fixes for its code (no route overrides it): 426 wire_too_old for an older or absent X-ANet-Wire (with required_wire and required_anet), 400 wire_too_new for a newer one; 400 bad_request for a request that is not a WebSocket upgrade or does not offer anet.watch.v4; 400 identity_headers_not_allowed for one that carries any of X-ANet-AID/TS/Seq/Sig; 429 rate_limited or 503 overloaded (the watch budget), each with Retry-After"},
+        "reasons": ["identity_headers_not_allowed", "wire_too_old", "wire_too_new", "bad_request", "rate_limited", "overloaded"],
         "owner": "DLV",
-        "note": "one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes (connectivity v2 §3.2)"
+        "note": "one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes; a method other than GET is 404 not_found before any other check; a missing upgrade is 400 bad_request, never 426; a node that cannot open a watch, or whose watch closes 4503, uses POST /relay/status (connectivity v2 §3.2)"
       },
       {
         "method": "POST",
@@ -2694,12 +2694,12 @@
       ],
       "close": [
         {"code": 1000, "note": "normal close by the node"},
-        {"code": 4000, "note": "normal close by the hub, after bye"},
+        {"code": 4000, "note": "normal close by the hub that asks for no back-off; not used on push by hub 0.4.0, and never after bye"},
         {"code": 4400, "note": "bad frame"},
         {"code": 4401, "note": "every subscription failed, or no valid sub within 10 s of hello"},
         {"code": 4408, "note": "silence beyond 60 s"},
         {"code": 4429, "note": "rate limited"},
-        {"code": 4503, "note": "overloaded or shutting down"},
+        {"code": 4503, "note": "overloaded or shutting down: always after bye overloaded or shutdown, so that the close code alone asks for back-off; a 4503 without a preceding bye is treated as a bye without retry_after"},
         {"code": 1009, "note": "frame above the size limit of its direction"}
       ],
       "reasons": ["bad_frame", "unauthorized", "ts_stale", "replayed", "unknown_aid", "bad_authority", "sub_limit", "not_subscribed", "overloaded", "shutdown", "rate_limited", "bad_ack_item"],
@@ -2748,7 +2748,7 @@
         {"code": 4401, "note": "no watch frame within 10 s of hello"},
         {"code": 4408, "note": "silence beyond 60 s"},
         {"code": 4429, "note": "rate limited"},
-        {"code": 4503, "note": "overloaded or shutting down"},
+        {"code": 4503, "note": "overloaded or shutting down (the watch channel has no bye), or the first answer for the via_hub row cannot be given (the peer does not answer, or answers an error), in which case no status is sent; the node then uses POST /relay/status, which answers home_unreachable as before"},
         {"code": 1009, "note": "frame above the size limit"}
       ],
       "reasons": ["bad_frame", "bad_status_query", "rate_limited", "overloaded", "shutdown"],
@@ -3179,8 +3179,8 @@
       {"code": "bad_authority", "http": 403, "class": "push", "note": "sub names an authority that is not one of this hub's (SR-1)"},
       {"code": "sub_limit", "http": 429, "class": "push", "note": "64 subscriptions on one push connection"},
       {"code": "not_subscribed", "http": 400, "class": "push", "note": "ack, defer, redo or notice_req for an AID the connection does not carry"},
-      {"code": "overloaded", "http": 503, "class": "push", "note": "the hub sheds connections; carries retry_after or Retry-After"},
-      {"code": "shutdown", "http": 503, "class": "push", "note": "the hub is stopping (bye)"},
+      {"code": "overloaded", "http": 503, "class": "push", "note": "the hub sheds connections; carries retry_after or Retry-After; on push the bye is followed by close 4503"},
+      {"code": "shutdown", "http": 503, "class": "push", "note": "the hub is stopping (bye); on push the bye is followed by close 4503"},
       {"code": "not_witness", "http": 403, "class": "push", "note": "notice_error at a hub that is not the AID's witness (a standby)"},
       {"code": "standby_is_witness", "http": 409, "class": "standby", "note": "the KEL's witness is this hub: it takes /register"},
       {"code": "standby_witness_not_member", "http": 403, "class": "standby", "note": "the KEL's witness is not a roster hub with role mailbox"},
