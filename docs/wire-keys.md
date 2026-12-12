@@ -3125,6 +3125,7 @@ or the relayauth text preimage (L22).
 | ANetCore | `(*evidence.ReviewAttBody).Sign` | ReviewAttBody |
 | ANetCore | `a2acard.SignWithSnapshot` | A2ACardJWS |
 | ANetCore | `identity.SignNotice` | NoticeBody |
+| ANetCore | `fedroster.SignRecord` | HubRecordSigInput |
 | ANet | `(*internal/daemon.Daemon).signHubRequest` | L22 |
 | ANet | `(*internal/daemon.Daemon).sealMessage` | InnerSigPreimage |
 | ANet | `(*internal/daemon.Daemon).ringInputsAt` | EncKeySet |
