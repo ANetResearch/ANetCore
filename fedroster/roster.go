@@ -5,6 +5,19 @@
 //
 // Both documents are UTF-8 JSON and are verified over their exact bytes: nothing is canonicalised
 // or re-serialised before a signature is checked (ROSTER-1, HUBREC-1).
+//
+// The token-key rules of hub records (§3.4.3, §4.3.2: a pub is immutable per hub and week, and a
+// node uses one only when a second roster hub has served it) live here and nowhere else, in
+// TokenKeyLog and VerifyRecord. They hold only if every caller sets the source argument of
+// VerifyRecord from the authenticated connection that carried the record (the roster hub whose
+// roster api host answered over TLS), never from anything inside the answer: records are public
+// and replayable, so a source taken from the answer lets the issuing hub act as its own second
+// source. Two colluding roster hubs defeat the rule by design (§6.4).
+//
+// Roster key state (KeyState) follows the promotion window of §3.4.2 (rev 4): a next_key is
+// pending until its introducing roster's expires plus ExpiryGrace on the party's clock and void
+// afterwards (ErrRosterKeyVoid, "roster key transition missed"); a binary of a higher key epoch
+// resets the state (StartKeyState).
 package fedroster
 
 import (

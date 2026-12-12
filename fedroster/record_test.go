@@ -273,11 +273,47 @@ func TestRecordEquivocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := log.add(r2, hub2AID); !errors.Is(err, ErrEquivocation) {
+	if err := log.add(r2, hub2AID, s.now); !errors.Is(err, ErrEquivocation) {
 		t.Errorf("add of a changed key: %v", err)
 	}
 	if _, ok := log.Confirmed(hub, 2923); ok {
 		t.Error("a refused add left a source behind")
+	}
+}
+
+// A record dated far ahead is refused for its ts and pins nothing for its far-future weeks; one
+// within the week after the current one is recorded (re-check R-1).
+func TestRecordFarFutureWeeks(t *testing.T) {
+	s := newRecScene(t)
+	hub := s.hub.AID()
+	kel := s.hub.KEL()
+	// HUBREC-1 moved 31 years ahead: ts, exp and both kids follow.
+	far := uint64(31 * 365 * day)
+	weeks := far / TokenWeekMillis
+	doc := s.doc(t, `"ts":1767225600000`, fmt.Sprintf(`"ts":%d`, vecTS+weeks*TokenWeekMillis),
+		`"exp":1767232800000`, fmt.Sprintf(`"exp":%d`, vecTS+weeks*TokenWeekMillis+2*hour),
+		`"kid":2922`, fmt.Sprintf(`"kid":%d`, 2922+weeks), `"kid":2923`, fmt.Sprintf(`"kid":%d`, 2923+weeks))
+	log := NewTokenKeyLog()
+	if _, _, err := VerifyRecord(s.roster, s.signed(doc), kel, Held{}, log, hub, s.now); !errors.Is(err, ErrRecord) {
+		t.Fatalf("far-future record: %v", err)
+	}
+	if len(log.Entries()) != 0 {
+		t.Errorf("a far-future record pinned %+v", log.Entries())
+	}
+	// At the end of week 2922 the record of week 2923 (refused for its ts) records kid 2923 (the
+	// week after now) but not kid 2924.
+	now := 2923*TokenWeekMillis - 1
+	next := s.doc(t, `"ts":1767225600000`, fmt.Sprintf(`"ts":%d`, 2923*TokenWeekMillis+hour),
+		`"exp":1767232800000`, fmt.Sprintf(`"exp":%d`, 2923*TokenWeekMillis+2*hour),
+		`"kid":2923`, `"kid":2924`, `"kid":2922`, `"kid":2923`)
+	if _, _, err := VerifyRecord(s.roster, s.signed(next), kel, Held{}, log, hub, now); !errors.Is(err, ErrRecord) {
+		t.Fatalf("next week's record: %v", err)
+	}
+	if _, ok := log.TokenKey(hub, 2923); !ok {
+		t.Error("kid 2923, the week after now, not recorded")
+	}
+	if _, ok := log.TokenKey(hub, 2924); ok {
+		t.Error("kid 2924, two weeks ahead, recorded")
 	}
 }
 
@@ -357,13 +393,46 @@ func TestTokenKeyLogConfirmed(t *testing.T) {
 	for name, mut := range map[string]func([]TokenKeyEntry) []TokenKeyEntry{
 		"repeated (hub, kid)": func(e []TokenKeyEntry) []TokenKeyEntry { return append(e, e[0]) },
 		"hub not an AID":      func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Hub = "hub"; return e },
-		"no source":           func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Via = nil; return e },
 		"source not an AID":   func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Via = []string{"x"}; return e },
 		"pub the identity":    func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Pub = make([]byte, 32); return e },
 	} {
 		if _, err := LoadTokenKeyLog(mut(log.Entries())); err == nil {
 			t.Errorf("LoadTokenKeyLog accepted: %s", name)
 		}
+	}
+	// Retain: a roster without the second hub drops its sightings; the pins stay, confirm nothing,
+	// and survive a save and a load.
+	hub2Entry := `,{"aid":"` + hub2AID + `","api":"https://hub2.agentnetwork.org.cn","relay":"https://hub2.agentnetwork.org.cn:8443/","qad_port":7842,"region":"cn-north","roles":["mailbox","relay","seed"]}`
+	smaller, err := ParseRoster(mutate(t, strings.ReplaceAll(roster1, hubAID, hub), hub2Entry, ``))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := LoadTokenKeyLog(log.Entries())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := kept.Retain(s.roster); n != 0 {
+		t.Errorf("Retain with the full roster dropped %d", n)
+	}
+	if n := kept.Retain(smaller); n != 2 {
+		t.Errorf("Retain dropped %d sightings, want 2", n)
+	}
+	if _, ok := kept.Confirmed(hub, 2922); ok {
+		t.Error("confirmed by a hub that left the roster")
+	}
+	if p, ok := kept.TokenKey(hub, 2922); !ok || !bytes.Equal(p, r.TokenKey(2922)) {
+		t.Error("Retain dropped a pinned key")
+	}
+	if n := kept.Retain(nil); n != 2 {
+		t.Errorf("Retain without a roster dropped %d", n)
+	}
+	reloaded, err := LoadTokenKeyLog(kept.Entries())
+	if err != nil || len(reloaded.Entries()) != 2 || len(reloaded.Entries()[0].Via) != 0 {
+		t.Fatalf("a pin without sources does not survive a save and load: %v", err)
+	}
+	// A changed key is still equivocation for a pin without sources.
+	if _, _, err := VerifyRecord(s.roster, s.signed(s.doc(t, `"seq":7`, `"seq":9`, `"pub":"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"pub":"`+tokenPub2923+`"`)), kel, Held{}, reloaded, hub, s.now); !errors.Is(err, ErrEquivocation) {
+		t.Errorf("changed key against a pin without sources: %v", err)
 	}
 	// Prune: weeks before the previous one go.
 	if n := log.Prune(2924 * TokenWeekMillis); n != 1 || len(log.Entries()) != 1 {

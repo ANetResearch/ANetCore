@@ -1,5 +1,77 @@
 # Changelog
 
+## v0.17.0 - 2026-12-12
+
+The kernel of connectivity v2: hub wire 4, the federation roster and hub records, the peer link,
+and unlinkable relay admission tokens. ANet 0.4.0 and ANetHub 0.4.0 require this version. Hub
+wire 3 remains: its objects keep their encodings, identities are kept, and no golden vector of
+v0.16 changed a byte.
+
+### Added
+
+- **Wire registry 0.4.0.** Hub wire 4 with a side (`signed`, `anonymous`, `by-access`,
+  `peer-hub`) on every route; the routes `/v4/push`, `/v4/watch`, `/v4/mailbox/standby`,
+  `/v4/hubs`, `/v4/hub/record`, `/v4/relays`, `/v4/peer/tokens`, `/v4/peer/admit`,
+  `/v4/peer/withdraw` and the `/fed/v4` routes; the WebSocket frames of the push, watch and
+  federation event channels with their close codes (`ws_frames`); new hub reasons, signing
+  labels and relayauth actions (`push`, `peer_token`, `standby`, `standby_leave`,
+  `fed_peer_admit`, `fed_peer_ban`, `fed_standby_bucket`, `fed_roster`, `fed_events`).
+  `docs/wire-keys.md` is regenerated.
+- **Grant keys 7 and 8, and `seal.PeerCred`.** Key 7 carries the issuer's peer credential
+  (endpoint ID, relay URL, up to four direct addresses, expiry, optional relay pin) and only in a
+  contact peer capability; its expiry is at most `cap_exp` and the message time plus 14 days. Key
+  8 lists up to two standby mailbox hubs, with entries only in a capability of class contact.
+  Key 5 is retired: never written, still type-checked and placed, then ignored. IPv4-mapped
+  direct addresses are refused.
+- **`relayauth.PushBody`, `PushPreimage` and `Authority`** for the signed `sub` frame of the push
+  channel, bound to the authority the node dialled.
+- **`identity.CheckStandbyNotice`** and the standby time helpers (`NoticeHour`, `StandbyStale`,
+  `StandbyExpDay`, `StandbyExpired`).
+- **Package `fedroster`.** The federation roster with federation key state, key transitions,
+  chains of key-changing rosters, expiry and grace, and the promotion window of a `next_key`
+  (void 7 days after its introducing roster expires, `ErrRosterKeyVoid`) with a key epoch for
+  recovery (`StartKeyState`). Hub records verified against the roster, the hub's KEL and the
+  token-key log: a token key is immutable per hub and week (`ErrEquivocation`), and
+  `TokenKeyLog.Confirmed` is the second-source test a node applies before it requests tokens.
+- **Package `peerwire`.** The peer link header and answer (`LinkDeliver`, `LinkAnswer`) with
+  their framing, the node's peer key file, and the SNI knock bound to the ClientHello key share.
+- **Package `peertoken`.** Relay admission tokens with the RFC 9497 VOPRF (ristretto255-SHA512,
+  verifiable mode): per-week key derivation, batched issuance with a DLEQ proof, the client's
+  blinding, verification and finalisation, the server's redemption check, the proofs of
+  possession of admission and withdrawal, the request bodies and the token file.
+- **Package `wire/wsframe`.** Strict validation of push, watch and federation event frames
+  against the registry.
+- **Dependency `github.com/cloudflare/circl` v1.6.5** (with `github.com/bwesterb/go-ristretto`
+  v1.2.4), pinned and reviewed in `docs/circl-review.md`; `docs/scope.md` lists it.
+
+### Changed
+
+- **The seal field decoders accept only canonical scalar values.** `rawUint`, `rawText` and
+  `rawBytes` re-encode each value and refuse a longer-than-needed head or an indefinite-length
+  string, closing the gap that `decodeFields` left for values inside a canonical map (found by
+  fuzzing the PeerCred decoder). A conforming writer never produces such a value.
+- **Grant key 8 entries require class contact only**, as connectivity v2 4.2.1 states.
+
+### Golden vectors
+
+- Every vector of Appendix A of the connectivity v2 design (PUSH-1, TOKEN-1, PEERADMIT-1,
+  PEERWITHDRAW-1, FEDADMIT-1, FEDBAN-1, FEDSTANDBY-1, STANDBY-1, PEERCRED-1, PEERCRED-2,
+  GRANT-KEY8-1, GRANT-KEY8-2, PEERKEY-1, LINK-1, ROSTER-1, HUBREC-1, KNOCK-1), with GRANT-2 for
+  Grant keys 5, 7 and 8, is reproduced bit for bit in Go and by `golden/py/gen_v017.py`, an
+  independent Python implementation of ristretto255 (RFC 9496), hash-to-group (RFC 9380) and the
+  VOPRF (RFC 9497) checked against the RFC test vectors. `golden/testdata/ws-frames-v4.json`
+  holds a valid and an invalid example of every frame and reason.
+
+### Known limits
+
+- **A party offline across a federation key transition for more than 37 days cannot follow it.**
+  It sees `ErrRosterKeyVoid` and recovers through a binary of a higher key epoch, which discards
+  its key state; its roster `seq` floor then restarts, a rollback staying bounded by the 30-day
+  expiry.
+- **The token-key rules depend on the caller.** `VerifyRecord` must be given the roster hub of the
+  authenticated connection that carried a record as its source, never a value from the answer;
+  two colluding roster hubs defeat the second-source rule by design.
+
 ## v0.16.2 - 2026-10-23
 
 ### Changed

@@ -292,13 +292,14 @@ type tokenKeySeen struct {
 func NewTokenKeyLog() *TokenKeyLog { return &TokenKeyLog{keys: map[TokenKeyID]*tokenKeySeen{}} }
 
 // LoadTokenKeyLog rebuilds a log from its entries. It refuses an entry whose hub or source is not
-// an AID, whose key is not a token key, or that repeats a (hub, kid).
+// an AID, whose key is not a token key, or that repeats a (hub, kid). An entry without sources is a
+// pinned key whose sources Retain dropped: it still fixes the key and confirms nothing.
 func LoadTokenKeyLog(entries []TokenKeyEntry) (*TokenKeyLog, error) {
 	l := NewTokenKeyLog()
 	for i, e := range entries {
 		id := TokenKeyID{e.Hub, e.KID}
-		if !identity.ValidAID(e.Hub) || len(e.Via) == 0 {
-			return nil, fmt.Errorf("fedroster: token key entry %d: hub is not an AID, or no source", i)
+		if !identity.ValidAID(e.Hub) {
+			return nil, fmt.Errorf("fedroster: token key entry %d: hub is not an AID", i)
 		}
 		if _, err := peertoken.DecodeElement(e.Pub); err != nil {
 			return nil, fmt.Errorf("fedroster: token key entry %d: %v", i, err)
@@ -350,10 +351,12 @@ func (l *TokenKeyLog) TokenKey(hub string, kid uint64) ([]byte, bool) {
 	return s.pub, true
 }
 
-// add records the sightings of the token keys of record r served by roster hub via. A key that
-// differs from a stored one for the same (hub, kid) is ErrEquivocation and changes nothing; add
-// never overwrites.
-func (l *TokenKeyLog) add(r *Record, via string) error {
+// add records the sightings of the token keys of record r served by roster hub via, at now. A key
+// that differs from a stored one for the same (hub, kid) is ErrEquivocation and changes nothing;
+// add never overwrites. Only keys of weeks up to the week after the week of now are recorded: a
+// record dated far ahead (refused for its ts) pins nothing for weeks no hub has reached, and the
+// log stays bounded (Prune removes the past weeks).
+func (l *TokenKeyLog) add(r *Record, via string, now uint64) error {
 	if !identity.ValidAID(via) {
 		return fmt.Errorf("fedroster: token key source %q is not an AID", via)
 	}
@@ -362,7 +365,11 @@ func (l *TokenKeyLog) add(r *Record, via string) error {
 			return fmt.Errorf("%w: hub %s, kid %d", ErrEquivocation, r.AID, t.KID)
 		}
 	}
+	last := now/TokenWeekMillis + 1
 	for _, t := range r.Tokens {
+		if t.KID > last {
+			continue
+		}
 		id := TokenKeyID{r.AID, t.KID}
 		s := l.keys[id]
 		if s == nil {
@@ -375,9 +382,10 @@ func (l *TokenKeyLog) add(r *Record, via string) error {
 }
 
 // Confirmed returns hub's key for kid when the second-source rule of 4.3.2 holds: the same
-// (kid, pub) of hub has been served by at least one roster hub other than hub itself (every source
-// VerifyRecord records is a roster hub at the time of the sighting). The token client requests
-// tokens under the key only then, also while its roster is provisional (3.4.5).
+// (kid, pub) of hub has been served by at least one roster hub other than hub itself. Every source
+// VerifyRecord records is a roster hub at the time of the sighting; Retain drops the sources a
+// newer roster no longer lists. The token client requests tokens under the key only then, also
+// while its roster is provisional (3.4.5).
 func (l *TokenKeyLog) Confirmed(hub string, kid uint64) ([]byte, bool) {
 	if l == nil {
 		return nil, false
@@ -392,6 +400,23 @@ func (l *TokenKeyLog) Confirmed(hub string, kid uint64) ([]byte, bool) {
 		}
 	}
 	return nil, false
+}
+
+// Retain drops the sightings whose source the roster no longer lists, so that a hub removed from
+// the federation (possibly for misbehaviour) confirms nothing any more (3.4.3: "served by a roster
+// hub"). The pinned keys stay: immutability does not depend on who served a key. A party calls it
+// whenever it accepts a new roster. It returns how many sightings it dropped.
+func (l *TokenKeyLog) Retain(roster *Roster) int {
+	n := 0
+	for _, s := range l.keys {
+		for v := range s.via {
+			if roster == nil || roster.Hub(v) == nil {
+				delete(s.via, v)
+				n++
+			}
+		}
+	}
+	return n
 }
 
 // Prune removes the keys of weeks before the previous one at now (kid + 1 < the current kid): no
@@ -435,10 +460,18 @@ const MaxRecordSkew = relayauth.MaxSkewMillis
 // raises the alarm even when the record would be refused for its seq, its ts or its expiry); api
 // equals the roster's; relay, when present, carries the roster's relay URL and QAD port; every push
 // URL is wss:// + the roster api host + /v4/push or wss:// + the roster relay authority + /v4/push
-// (SR-1). A record that has passed these is recorded in the log as a sighting from source, also
-// when the checks that follow refuse it: they decide which record the party holds, not whether the
-// hub published the pair. Then: seq is not below the held record's (equal only with identical
-// bytes); ts is at most MaxRecordSkew ahead of now; exp is not past.
+// (SR-1). The token keys of a record that has passed these are recorded in the log as sightings
+// from source, for weeks up to the week after the week of now, also when the checks that follow
+// refuse the record: they decide which record the party holds, not whether the hub published the
+// pair. Then: seq is not below the held record's (equal only with identical bytes); ts is at most
+// MaxRecordSkew ahead of now; exp is not past.
+//
+// source must come from the authenticated connection that carried the record: the AID of the
+// roster hub whose roster api host the party reached over TLS and that answered (for
+// /v4/hub/record the record's own hub, for an entry of /v4/hubs the hub that served the list).
+// It is never taken from the answer itself: a record is public and replayable, so a caller that
+// attributes it loosely lets the issuing hub supply its own second source and voids the rule of
+// 4.3.2 (N-3).
 //
 // The caller bounds the length of a served KEL and applies identity.CheckNewEvents to the events
 // it adds to the held one (no event from the future) before it keeps the returned KEL.
@@ -488,7 +521,7 @@ func VerifyRecord(roster *Roster, rec Signed, kel []identity.SignedEvent, held H
 	if err := checkRosterAgreement(roster, r); err != nil {
 		return nil, nil, err
 	}
-	if err := log.add(r, source); err != nil {
+	if err := log.add(r, source, now); err != nil {
 		return nil, nil, err
 	}
 	if p := held.Record; p != nil && p.AID == r.AID {
