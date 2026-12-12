@@ -72,7 +72,7 @@ func TestGRANT_2(t *testing.T) {
 		t.Run(gv.Name, func(t *testing.T) {
 			body := gv.CapBody.body()
 			if !bytes.Equal(gv.HolderSeed, labelSeed(label+"holder/"+gv.Role)) ||
-				!bytes.Equal(body.CapID, labelSeed(label+"cap-id/"+gv.Role)[:CapIDLen]) {
+				!bytes.Equal(body.CapID, labelSeed(label + "cap-id/" + gv.Role)[:CapIDLen]) {
 				t.Fatal("the file's grant is not the one its seed labels give")
 			}
 			c, err := SignCap(mbox, &body)

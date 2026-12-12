@@ -7,7 +7,9 @@ with CoreDet-CBOR, CIDs, HPKE (RFC 9180, with Export), HKDF and XChaCha20-Poly13
 below. The Go tests read the files this script writes and must open or reproduce them byte for
 byte. The CI job golden-xcheck runs `check`: it regenerates every vector registered here and
 compares it with the file in the repository, so a file that drifts from its generator, or a
-generator that drifts from its file, fails.
+generator that drifts from its file, fails. The connectivity v2 vectors (ANetCore v0.17, Appendix A
+of the design, with ristretto255 and the RFC 9497 VOPRF) are in gen_v017.py beside this file, which
+registers its generators and known-answer tests here; every command below covers them.
 
 Commands
   check (default)  run the known-answer tests, regenerate every registered vector and compare it
