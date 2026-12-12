@@ -3567,6 +3567,7 @@
       {"repo": "ANetCore", "func": "(*evidence.ReviewAttBody).Sign", "signs": "ReviewAttBody"},
       {"repo": "ANetCore", "func": "a2acard.SignWithSnapshot", "signs": "A2ACardJWS"},
       {"repo": "ANetCore", "func": "identity.SignNotice", "signs": "NoticeBody"},
+      {"repo": "ANetCore", "func": "fedroster.SignRecord", "signs": "HubRecordSigInput"},
       {"repo": "ANet", "func": "(*internal/daemon.Daemon).signHubRequest", "signs": "L22"},
       {"repo": "ANet", "func": "(*internal/daemon.Daemon).sealMessage", "signs": "InnerSigPreimage"},
       {"repo": "ANet", "func": "(*internal/daemon.Daemon).ringInputsAt", "signs": "EncKeySet"},
