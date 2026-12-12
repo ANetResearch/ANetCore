@@ -1119,3 +1119,232 @@ def gen_knock_1():
             "key_share_len": len(ks), "key_share_sha256": sha256(ks).hex(), "message": msg.hex(), "hmac": mac.hex(),
             "base32hex": b32, "sni": sni,
             "other_key_share_last_byte_zero": other, "next_hour": knock(ep, 1767225600 + 3600, ks)}
+
+
+# --- Grant keys 5, 7 and 8 under wire 4 (4.2.1, 4.2.2): GRANT-2 ----------------------------------
+#
+# The reference of CheckGrant as wire 4 has it: the steps of GRANT-1 (gen_v016.py check_grant), a
+# strict decode that also knows keys 7 (a PeerCred map) and 8 (0-2 distinct AIDs, none the home
+# hub), key 5 retired but type-checked, and the placement and time rules of 4.2.1 and 4.2.2: key 5
+# and key 7 only in a contact capability without key 4; key 6 only without key 4; key 8 entries only
+# in a capability of class contact; the PeerCred's exp at most cap_exp and at most the message time
+# (the inner ts) + 14 days.
+
+PEERCRED_MAX_LIFETIME = 14 * 86_400_000
+AID_PREFIX = bytes([0x01, 0x71, 0x12, 0x20])
+
+
+def valid_aid(s) -> bool:
+    """An AID: "b" + base32 lower unpadded of CIDv1 dag-cbor sha2-256 (36 bytes), canonical."""
+    if not isinstance(s, str) or len(s) != 59 or s[0] != "b" or not s.isascii():
+        return False
+    body = s[1:]
+    try:
+        raw = base64.b32decode(body.upper() + "=" * (-len(body) % 8))
+    except (ValueError, base64.binascii.Error):
+        return False
+    return len(raw) == 36 and raw[:4] == AID_PREFIX and base64.b32encode(raw).decode().lower().rstrip("=") == body
+
+
+def p2p_addr_ok(a) -> bool:
+    """The rule of the retired key 5 (core §2.3): at most 262 bytes, host:port with a non-empty host
+    (an IPv6 literal in brackets, no other colon) and a decimal port 1-65535."""
+    if not isinstance(a, str) or len(a.encode()) > 262:
+        return False
+    if a.startswith("["):
+        end = a.find("]")
+        if end < 0 or a[end + 1:end + 2] != ":":
+            return False
+        host, port = a[1:end], a[end + 2:]
+    else:
+        if a.count(":") != 1:
+            return False
+        host, port = a.split(":")
+    return bool(host) and port.isascii() and port.isdigit() and 1 <= int(port) <= 65535
+
+
+def decode_grant_v4(b: bytes):
+    """The strict decode of a wire-4 Grant: canonical CoreDet, keys 1-8, 1-3 required, key 1 a Cap,
+    key 2 32 bytes, key 3 an AID, 4 text, 5 text that is host:port, 6 bool, 7 a PeerCred, 8 an
+    array of 0-2 distinct AIDs other than key 3. None when it fails."""
+    try:
+        m = g.uncbor(b)
+    except GoldenError:
+        return None
+    if not isinstance(m, dict) or not set(m) <= set(range(1, 9)) or not {1, 2, 3} <= set(m):
+        return None
+    if g.decode_cap(m[1]) is None or not isinstance(m[2], bytes) or len(m[2]) != 32 or not valid_aid(m[3]):
+        return None
+    if 4 in m and not isinstance(m[4], str):
+        return None
+    if 5 in m and not p2p_addr_ok(m[5]):
+        return None
+    if 6 in m and not isinstance(m[6], bool):
+        return None
+    if 7 in m and decode_peercred(cbor(m[7])) is None:
+        return None
+    if 8 in m:
+        e = m[8]
+        if not isinstance(e, list) or len(e) > 2 or not all(valid_aid(x) for x in e) or len(set(e)) != len(e) or m[3] in e:
+            return None
+    return m
+
+
+def check_grant_v4(b: bytes, frm: str, ix: str, ts: int, keys_aid: str, mbox_epoch: int, mbox_pub: bytes, now: int) -> str:
+    """The step at which the wire-4 CheckGrant refuses a grant in a message from frm in interaction ix
+    with inner ts, or "" (steps decode, body, type, owner, keys, epoch, sig, holder, class, exp, ix,
+    p2p, pay, peer, mbox)."""
+    gr = decode_grant_v4(b)
+    if gr is None:
+        return "decode"
+    body = g.decode_cap_body(gr[1][1])
+    if body is None:
+        return "body"
+    for step, bad in (("type", body[0] != g.CAP_TYPE), ("owner", body[1] != frm), ("keys", keys_aid != frm),
+                      ("epoch", mbox_epoch == 0 or body[2] != mbox_epoch)):
+        if bad:
+            return step
+    if not g.ed25519_verify(mbox_pub, gr[1][1], gr[1][2]):
+        return "sig"
+    if g.ed25519_public(gr[2]) != body[6]:
+        return "holder"
+    if body[4] not in (1, 2):
+        return "class"
+    if not g._cap_exp_ok(body[5], now):
+        return "exp"
+    if 4 in gr and gr[4] != ix:
+        return "ix"
+    contact_peer = body[4] == 1 and 4 not in gr
+    if 5 in gr and not contact_peer:
+        return "p2p"
+    if 6 in gr and 4 in gr:
+        return "pay"
+    if 7 in gr and not contact_peer:
+        return "peer"
+    if 8 in gr and gr[8] and body[4] != 1:
+        return "mbox"
+    if 7 in gr and (gr[7][5] > body[5] or gr[7][5] > ts + PEERCRED_MAX_LIFETIME):
+        return "peer"
+    return ""
+
+
+@vector("GRANT-2", "ANetCore/golden/testdata/vec-grant-2.json")
+def gen_grant_2():
+    vid = "GRANT-2"
+    issuer, home, hub2, hub3 = AGENT_AID, HUB_AID, HUB2_AID, g.aid_for(vid, "hub3")
+    for a in (issuer, home, hub2, hub3):
+        if not valid_aid(a):
+            raise GoldenError("GRANT-2: %s is not an AID" % a)
+    now = ts = TS
+    ix = "ix-grant-2"
+    lab = lambda role: "anet-golden/v017/GRANT-2/" + role  # noqa: E731
+    mbox_seed, mbox2_seed = label_seed(lab("mbox")), label_seed(lab("mbox-2"))
+    mbox_pub = g.ed25519_public(mbox_seed)
+    day = 86_400_000
+
+    def peercred(exp: int) -> dict:
+        return g.uncbor(peercred_bytes("https://hub.agentnetwork.org.cn:8443/",
+                                       [bytes.fromhex("20010db8000000000000000000000007a2a9"), bytes.fromhex("cb007107a2a9")], exp))
+
+    def parts(role: str, cls: int, life: int):
+        hs = label_seed(lab("holder/" + role))
+        body = g.cap_body_map(issuer, 1, label_seed(lab("cap-id/" + role))[:16], cls, now + life, g.ed25519_public(hs))
+        return body, hs
+
+    def grant(body: dict, hs: bytes, extra: dict, *, key=mbox_seed) -> dict:
+        bb = cbor(body)
+        out = {1: {1: bb, 2: g.ed25519_sign(key, bb)}, 2: hs, 3: home}
+        out.update(extra)
+        return out
+
+    valid = []
+    for name, role, cls, life, extra in (
+            ("contact peer grant with a PeerCred, one standby hub and pay", "contact", 1, 30 * day,
+             {6: True, 7: peercred(ts + 7 * day), 8: [hub2]}),
+            ("contact peer grant with two standby hubs and the PeerCred at message time + 14 days", "contact-edge", 1, 30 * day,
+             {7: peercred(ts + 14 * day), 8: [hub2, hub3]}),
+            ("contact peer grant with the PeerCred's exp equal to cap_exp", "contact-capexp", 1, 3 * day,
+             {7: peercred(ts + 3 * day), 8: []}),
+            ("stranger peer grant with the empty key 8", "stranger", 2, 7 * day, {8: []}),
+            ("one-shot grant with the empty key 8", "one-shot", 2, 7 * day, {4: ix, 8: []}),
+            ("contact one-shot grant with a standby hub (entries need class contact only)", "contact-one-shot", 1, 7 * day,
+             {4: ix, 8: [hub2]}),
+            ("contact peer grant of a 0.3.x issuer with the retired key 5 (kept, the value ignored)", "legacy", 1, 30 * day,
+             {5: "192.0.2.10:4710", 6: False})):
+        body, hs = parts(role, cls, life)
+        gb = cbor(grant(body, hs, extra))
+        step = check_grant_v4(gb, issuer, ix, ts, issuer, 1, mbox_pub, now)
+        if step != "":
+            raise GoldenError("GRANT-2 %r: the reference refuses a valid grant at %s" % (name, step))
+        row = {"name": name, "role": role, "cap_body": g._cap_body_json(body), "cap_body_cbor": b16(cbor(body)),
+               "cap_sig": b16(g.ed25519_sign(mbox_seed, cbor(body))), "holder_seed": b16(hs), "home": home}
+        for k, f in ((4, "ix"), (5, "p2p"), (6, "pay"), (8, "mbox")):
+            if k in extra:
+                row[f] = extra[k]
+        if 7 in extra:
+            row["peer"] = b16(cbor(extra[7]))
+        row["grant"] = b16(gb)
+        valid.append(row)
+
+    cases = []
+
+    def case(name, step, gr, *, at=now, msg_ts=ts):
+        b = gr if isinstance(gr, bytes) else cbor(gr)
+        got = check_grant_v4(b, issuer, ix, msg_ts, issuer, 1, mbox_pub, at)
+        if got != step:
+            raise GoldenError("GRANT-2 %r: the reference finds %r, the case says %r" % (name, got, step))
+        cases.append({"name": name, "grant": b16(b), "ts": msg_ts, "now": at, "step": step})
+
+    cb, chs = parts("contact", 1, 30 * day)
+    sb, shs = parts("stranger", 2, 7 * day)
+    ob, ohs = parts("one-shot", 2, 7 * day)
+    kb, khs = parts("contact-one-shot", 1, 7 * day)
+    pc = peercred(ts + 7 * day)
+    base = grant(cb, chs, {6: True, 7: pc, 8: [hub2]})
+    case("valid: the contact peer grant", "", base)
+    case("valid: the PeerCred's exp at message time + 14 days", "", grant(cb, chs, {7: peercred(ts + 14 * day)}))
+    case("unregistered key 9", "decode", {**base, 9: 0})
+    case("key 5 as an integer", "decode", {**base, 5: 4710})
+    case("key 5 without a port", "decode", {**base, 5: "192.0.2.10"})
+    case("key 5 with port 0", "decode", {**base, 5: "192.0.2.10:0"})
+    case("key 5 of 263 bytes", "decode", {**base, 5: "a" * 256 + ".b:4710"})
+    case("key 5, an IPv6 literal without brackets", "decode", {**base, 5: "2001:db8::7:4710"})
+    case("key 7 that is not a PeerCred (v 2)", "decode", {**base, 7: {**pc, 1: 2}})
+    case("key 7 as the PeerCred's bytes, not its map", "decode", {**base, 7: cbor(pc)})
+    case("key 7 with an IPv4-mapped direct entry", "decode",
+         {**base, 7: {**pc, 4: [bytes(10) + b"\xff\xff" + bytes.fromhex("cb007107a2a9")]}})
+    case("key 8 with three entries", "decode", {**base, 8: [hub2, hub3, g.aid_for(vid, "hub4")]})
+    case("key 8 with an entry twice", "decode", {**base, 8: [hub2, hub2]})
+    case("key 8 naming the home hub", "decode", {**base, 8: [home]})
+    case("key 8 with an entry that is not an AID", "decode", {**base, 8: ["hub2.agentnetwork.org.cn"]})
+    case("key 8 with an AID in upper case", "decode", {**base, 8: [hub2.upper()]})
+    case("key 8 as text", "decode", {**base, 8: hub2})
+    case("key 8 as null", "decode", {**base, 8: None})
+    case("key 5 in a stranger peer grant", "p2p", grant(sb, shs, {5: "192.0.2.10:4710"}))
+    case("key 5 in a contact one-shot grant", "p2p", grant(kb, khs, {4: ix, 5: "192.0.2.10:4710"}))
+    case("key 7 in a stranger peer grant", "peer", grant(sb, shs, {7: pc}))
+    case("key 7 in a contact one-shot grant", "peer", grant(kb, khs, {4: ix, 7: pc}))
+    eb, ehs = parts("contact-capexp", 1, 3 * day)
+    case("key 7 with exp after cap_exp (and before message time + 14 days)", "peer", grant(eb, ehs, {7: peercred(eb[5] + 1)}))
+    case("key 7 with exp after message time + 14 days", "peer", grant(cb, chs, {7: peercred(ts + 14 * day + 1)}))
+    case("key 7 with exp after the inner ts + 14 days of an older message", "peer",
+         grant(cb, chs, {7: peercred(ts + 14 * day)}), msg_ts=ts - 1)
+    case("key 8 entries in a stranger peer grant", "mbox", grant(sb, shs, {8: [hub2]}))
+    case("key 8 entries in a stranger one-shot grant", "mbox", grant(ob, ohs, {4: ix, 8: [hub2]}))
+    case("key 7 in a stranger grant that also has key 8 entries: peer first", "peer", grant(sb, shs, {7: pc, 8: [hub2]}))
+    case("key 6 with key 4 and key 8 entries in a stranger grant: pay first", "pay", grant(ob, ohs, {4: ix, 6: True, 8: [hub2]}))
+    case("one-shot grant for another interaction with key 7: ix first", "ix", grant(kb, khs, {4: "ix-other", 7: pc}))
+    case("signed by another mailbox key, with key 8 entries", "sig", grant(cb, chs, {8: [hub2]}, key=mbox2_seed))
+    return {
+        "id": vid,
+        "about": ("Grants with the wire-4 keys (connectivity v2 4.2.1, 4.2.2): key 7 (PeerCred), key 8 (standby "
+                  "hubs) and the retired key 5. The issuer's mailbox key has seed SHA-256(\"anet-golden/v017/GRANT-2/"
+                  "mbox\") at epoch 1; each grant's holder seed is SHA-256(\"anet-golden/v017/GRANT-2/holder/<role>\") "
+                  "and its cap_id the first 16 bytes of SHA-256(\"anet-golden/v017/GRANT-2/cap-id/<role>\"). Each valid "
+                  "grant is reproduced in Go and kept by CheckGrant for a message from the issuer in interaction ix with "
+                  "inner ts = now; each case must fail at its step (\"\" = keep), with the case's inner ts and now. "
+                  + SOURCE),
+        "now": now, "ts": ts, "issuer": issuer, "ix": ix,
+        "mbox": {"seed_label": lab("mbox"), "epoch": 1, "pub": b16(mbox_pub)},
+        "grants": valid, "cases": cases,
+    }

@@ -512,6 +512,15 @@
       "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-grant-key8-2.json"}]
     },
     {
+      "id": "GRANT-2",
+      "gen": "go+python",
+      "owner": "SS",
+      "covers": "Grants with the wire-4 keys (connectivity v2 4.2.1, 4.2.2): key 7 PeerCred, key 8 empty and with one and two entries, the retired key 5 kept and ignored, a contact one-shot grant with entries; CheckGrant counterexamples at decode (key 5 forms, key 7 not a PeerCred or IPv4-mapped, key 8 three entries, repeated, the home hub, not an AID, not an array), p2p, peer (placement, exp after cap_exp, exp after the inner ts + 14 days), mbox, and the order of the steps",
+      "labels": [],
+      "objects": ["Grant", "PeerCred"],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-grant-2.json"}]
+    },
+    {
       "id": "PEERKEY-1",
       "gen": "go+python",
       "owner": "CORE",

@@ -129,6 +129,25 @@ class PeerCred(unittest.TestCase):
                 self.assertIsNone(g.decode_peercred(bytes.fromhex(v["hex"])), v["name"])
 
 
+class GrantV4(unittest.TestCase):
+    def test_valid_aid(self):
+        self.assertTrue(g.valid_aid(g.AGENT_AID))
+        for bad in ("", g.AGENT_AID.upper(), g.AGENT_AID[:-1], g.AGENT_AID + "a", "c" + g.AGENT_AID[1:],
+                    g.AGENT_AID[:-1] + "b"):  # the last character's two spare bits set
+            self.assertFalse(g.valid_aid(bad), bad)
+
+    def test_p2p_addr(self):
+        for a, ok in (("192.0.2.10:4710", True), ("[2001:db8::7]:4710", True), ("host.example:1", True),
+                      ("host.example:65535", True), ("host.example:65536", False), ("host.example:0", False),
+                      (":4710", False), ("192.0.2.10", False), ("2001:db8::7:4710", False), ("[2001:db8::7]", False),
+                      ("host.example:+1", False), (4710, False)):
+            self.assertEqual(g.p2p_addr_ok(a), ok, a)
+
+    def test_cases_cover_every_new_step(self):
+        out = g16.GENERATORS["GRANT-2"].fn()
+        self.assertEqual({c["step"] for c in out["cases"]} >= {"", "decode", "p2p", "pay", "peer", "mbox", "ix", "sig"}, True)
+
+
 class Link(unittest.TestCase):
     def test_answers(self):
         self.assertIsNotNone(g.decode_link_answer(g.cbor({1: 0})))
@@ -159,7 +178,7 @@ class Knock(unittest.TestCase):
 class Generators(unittest.TestCase):
     IDS = ("PUSH-1", "TOKEN-1", "PEERADMIT-1", "PEERWITHDRAW-1", "FEDADMIT-1", "FEDBAN-1", "FEDSTANDBY-1",
            "STANDBY-1", "PEERCRED-1", "PEERCRED-2", "GRANT-KEY8-1", "GRANT-KEY8-2", "PEERKEY-1", "LINK-1",
-           "ROSTER-1", "HUBREC-1", "KNOCK-1")
+           "ROSTER-1", "HUBREC-1", "KNOCK-1", "GRANT-2")
 
     def test_registered_with_their_files(self):
         for vid in self.IDS:
