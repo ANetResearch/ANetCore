@@ -30,11 +30,15 @@ push and watch routes against this version.
 
 - **The hub table `relay_dack_via`.** The watching hub's custody copy of a peer's dack for a
   `via_hub` row (connectivity v2 section 3.2, H1 review M-3):
-  `relay_dack_via(handle, via_hub, dack, exp) PK(handle, via_hub)`. The copy is committed before the
-  `status` frame that carries it, is insert only, expires at most `DAckTTL` (7 days) after the
-  commit, is read only by a query that names that `via_hub`, is counted with `relay_dack` against
-  `MaxDAckRows` and purged with it, and holds no rid, no address and nothing of the connection. It
-  is in the hub storage tables and in the backup `never` list. `docs/wire-keys.md` is regenerated.
+  `relay_dack_via(handle, via_hub, dack, exp) PK(handle, via_hub)`. A copy is saved only on the
+  watch path, for an item the watch connection asked about, and committed before the `status` frame
+  that carries it. It is insert only and lives `DAckTTL` (7 days); `got`, or a later
+  `POST /relay/status` that answers the item done, cuts it to `DAckFetchedTTL` (10 minutes). Only
+  a query that names that `via_hub` reads it. The table is separate from `relay_dack` and does not
+  count against `MaxDAckRows`: each peer hub has a quota of 100,000 rows, past which only that
+  peer's oldest rows are evicted and the counter `dack_via_evicted` for that peer hub is raised.
+  It holds no rid, no address and nothing of the connection, and is in the hub storage tables and
+  in the backup `never` list. `docs/wire-keys.md` is regenerated.
 - **The node's service names `anet-node` and `anet-node-`.** `anet-node` names the node of the
   account's `~/.anet`; any other home is `anet-node-<h>`, where `<h>` is the lowercase hex of the
   first 8 bytes (16 hex digits) of SHA-256 over the bytes of the resolved home path (made
@@ -46,8 +50,8 @@ push and watch routes against this version.
   an HTTP status has the same status in every namespace, and no text of the register names a
   reason with another status; the push and watch routes list the upgrade refusals and name each
   error status with its reason; the push and watch close notes keep the back-off rules above;
-  `relay_dack_via` is declared with its key, and every `relay_` table of the hub is outside the
-  backup; both service names are registered with their hash input and manager forms.
+  `relay_dack_via` is declared with its key and its own bound per peer hub, and every `relay_`
+  table of the hub is outside the backup; both service names are registered with their hash input and manager forms.
 
 ## v0.17.0 - 2026-12-12
 

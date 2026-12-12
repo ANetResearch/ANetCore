@@ -53,8 +53,9 @@ func mailTablesBackedUp(t *testing.T, r *wire.Registry) (relay int, backedUp []s
 }
 
 // (rev 5) connectivity v2 3.2 and H1 review M-3: the watching hub keeps custody of a peer's dack
-// for a via_hub row in relay_dack_via, keyed by handle and peer hub, kept at most DAckTTL, never
-// in a backup. Mail state (every relay_ table) is never in a backup.
+// for a via_hub row in relay_dack_via, keyed by handle and peer hub, kept at most DAckTTL, bounded
+// per peer hub apart from relay_dack, never in a backup. Mail state (every relay_ table) is never
+// in a backup.
 func TestRegistryHubStorageDAckVia(t *testing.T) {
 	r := reg(t)
 	tables, _ := hubTables(t, r)
@@ -70,9 +71,24 @@ func TestRegistryHubStorageDAckVia(t *testing.T) {
 	if other == nil {
 		t.Fatal("no hub table \"other\"")
 	}
-	for _, s := range []string{"insert only", "DAckTTL (7 days)", "MaxDAckRows", "names that via_hub", "no rid, no address"} {
+	for _, s := range []string{
+		"only for an item whose (rid, handle) that watch connection asked about",
+		"exp = now + DAckTTL (7 days)", "insert only",
+		"got, or a later POST /relay/status that answers the item done, cuts it to DAckFetchedTTL (10 minutes)",
+		"names that via_hub", "never by a local query",
+		"separate from relay_dack and not counted against MaxDAckRows",
+		"quota of 100,000 rows", "only that peer's oldest rows (lowest exp first) are evicted",
+		"counter dack_via_evicted for that peer hub", "never with a handle",
+		"no rid, no address",
+	} {
 		if !strings.Contains(other.Note, s) {
 			t.Errorf("the hub storage note does not state %q for relay_dack_via", s)
+		}
+	}
+	// (rev 5) Bounds: the copies have their own bound per peer hub, not relay_dack's.
+	for _, s := range []string{"counted with relay_dack", "purged with it"} {
+		if strings.Contains(other.Note, s) {
+			t.Errorf("the hub storage note still says %q for relay_dack_via", s)
 		}
 	}
 	relay, backedUp := mailTablesBackedUp(t, r)
