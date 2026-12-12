@@ -27,12 +27,12 @@ those define them, with additions published as drafts for the A2A community.
 ## Use
 
 ```sh
-go get github.com/ANetResearch/ANetCore@v0.16.0
+go get github.com/ANetResearch/ANetCore@v0.17.0
 ```
 
-**Compatibility:** v0.16.0 is required by anet 0.3.0 and ANetHub 0.3.0, and implements hub wire 3. It introduces
-a breaking wire change: every identity is new and nothing is migrated. 0.2.x nodes and hubs do not interoperate
-with it. See [CHANGELOG.md](CHANGELOG.md).
+**Compatibility:** v0.17.0 is required by anet 0.4.0 and ANetHub 0.4.0, and implements hub wire 4 (connectivity
+v2) beside hub wire 3. Wire 3 objects keep their encodings and identities are kept. v0.16.0 introduced the breaking
+change from 0.2.x: 0.2.x nodes and hubs do not interoperate with either. See [CHANGELOG.md](CHANGELOG.md).
 
 Releases are Git tags consumed as Go modules. The `go` command checks them against the public checksum database
 ([sum.golang.org](https://sum.golang.org)); `go mod verify` re-checks the local module cache.
@@ -127,6 +127,20 @@ and cannot drift between them. For sealed messages, the kernel provides the foll
 | **Payments and evidence** | Defines x402 v2 objects, `anet-credit`, committed receipts, one-time review keys and liability proofs | Accounts can check that their balances are counted in a hub's published total |
 | **Wire registry and vectors** | Registers wire values and checks them against code, documentation and conformance vectors | Missing vector coverage fails the build; retired values cannot be reused |
 
+## New in v0.17.0
+
+- **Hub wire 4:** wire registry 0.4.0 with a side on every route, the push, watch and federation event
+  channels and their frames, and the new reasons, labels and relayauth actions.
+- **Federation roster and hub records:** federation key state with key transitions and a promotion window for
+  a named next key; hub records verified against the roster and the hub's key event log.
+- **Peer-to-peer credentials:** Grant key 7 carries the issuer's peer credential (endpoint ID, relay, direct
+  addresses); Grant key 8 names standby mailbox hubs; the peer link header and answer; an SNI knock bound to the
+  TLS key share.
+- **Unlinkable relay admission:** tokens from the RFC 9497 VOPRF (ristretto255-SHA512), with a token key that
+  is immutable per hub and week and confirmed by a second roster hub before use.
+- **Vectors:** every connectivity v2 vector is reproduced bit for bit in Go and by an independent Python
+  implementation of ristretto255 and the VOPRF.
+
 ## New in v0.16.0
 
 - **Envelope v2:** sign-then-seal with HPKE (RFC 9180), optionally with a second layer to a per-interaction key.
@@ -198,6 +212,10 @@ Report vulnerabilities through ANet's
 | `payment` | x402 v2 wire objects and the `anet-credit` scheme | [anet-credit](https://github.com/ANetResearch/ANet/blob/main/docs/a2a/x402-scheme-anet-credit.md) |
 | `evidence` | Receipts with salted commitments, reviews under one-time keys, hub attestations | [wire keys](docs/wire-keys.md#evidence-reviews-and-liabilities) |
 | `ael` | Per-identity signed, append-only hash chain; hub supply-epoch records | [wire keys](docs/wire-keys.md#carried-signed-objects) |
+| `fedroster` | Federation roster and key state; hub records; the token-key log and its second-source test | [wire keys](docs/wire-keys.md) |
+| `peerwire` | Peer link header and answer, peer key file, SNI knock | [wire keys](docs/wire-keys.md) |
+| `peertoken` | Relay admission tokens: VOPRF issuance, finalisation and redemption; proofs of possession; token file | RFC 9497 · [circl review](docs/circl-review.md) |
+| `wire/wsframe` | Strict validation of the hub's WebSocket frames against the registry | [registry](wire/registry.json) |
 | `liabtree` | Merkle sum tree of balances; refuses proofs that move value between siblings | [wire keys](docs/wire-keys.md#evidence-reviews-and-liabilities) |
 | `regpow` | Registration proof of work (22 bits) for hubs with open registration | [wire keys](docs/wire-keys.md#labels-and-type-tags) |
 | `tsir` | TaskDoc and its CID; a closed, bounded predicate calculus | [wire keys](docs/wire-keys.md#task-documents) |

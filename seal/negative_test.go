@@ -27,9 +27,10 @@ func TestRegistryNegatives(t *testing.T) {
 		}
 		return b
 	}
-	// A CapBody and a Grant with every key they may carry.
+	// A CapBody and a Grant with every active key they may carry (key 5 is retired: never written,
+	// type-checked and ignored on decode, so a null there is refused as for any retired key).
 	gs := newGrantScene()
-	gs.p2p, gs.pay = strp("192.0.2.1:1"), boolp(true)
+	gs.pay, gs.peer, gs.mbox = boolp(true), testPeerCred(), MboxList(testHub2AID)
 	full := gs.grantBytes(t)
 	one := newGrantScene()
 	one.ix = strp(one.inIX)
@@ -38,11 +39,11 @@ func TestRegistryNegatives(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, g := range [][]byte{full, one.grantBytes(t)} {
-		if _, _, err := CheckGrant(&SealedInner{From: gs.from, IX: gs.inIX, Grant: g}, &gs.keys, gs.now); err != nil {
+		if _, _, err := CheckGrant(&SealedInner{From: gs.from, IX: gs.inIX, TS: gs.ts, Grant: g}, &gs.keys, gs.now); err != nil {
 			t.Fatalf("the base grant is refused: %v", err)
 		}
 	}
-	// Key 4 goes with neither 5 nor 6, so the grant negatives start from the grant with 5 and 6;
+	// Key 4 goes with none of 6, 7 and 8 entries, so the grant negatives start from the grant with 6-8;
 	// the one-shot grant shows key 4 is accepted on its own.
 	grant := full
 	inAccess := func(capBytes []byte) []byte {

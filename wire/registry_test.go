@@ -185,6 +185,7 @@ func TestRegistryRetiredItemsArePinned(t *testing.T) {
 	}{
 		{"SealedInner", 21, "pad"}, {"DelegateReq", 3, "kel"}, {"DelegateReq", 6, "payment"},
 		{"ResultResp", 4, "kel"}, {"KeyEvent", 10, "revoked_since"}, {"InvokeReq", 4, "caller_aid"},
+		{"Grant", 5, "p2p"},
 	} {
 		o := r.Object(k.object)
 		if o == nil || o.Key(k.n) == nil || o.Key(k.n).Status != wire.StatusRetired || o.Key(k.n).Was != k.was {
@@ -664,5 +665,154 @@ func TestWireRegistry(t *testing.T) {
 	}
 	for _, p := range ps {
 		t.Error(p.String())
+	}
+}
+
+// Connectivity v2 (4.2.6, SR-23): every hub route names the daemon side it goes on, and the routes
+// the design lists go on the side it gives them.
+func TestRegistryEndpointSides(t *testing.T) {
+	r := reg(t)
+	sides := map[string]bool{wire.SideSigned: true, wire.SideAnonymous: true, wire.SideByAccess: true, wire.SidePeerHub: true}
+	got := map[string]string{}
+	for _, e := range r.HubAPI.Endpoints {
+		id := e.Method + " " + e.Path
+		if !sides[e.Side] {
+			t.Errorf("%s: side %q is not one of signed, anonymous, by-access, peer-hub", id, e.Side)
+		}
+		got[id] = e.Side
+		if strings.HasPrefix(e.Path, "/fed/") != (e.Side == wire.SidePeerHub) {
+			t.Errorf("%s: side %q; every /fed/ route and only those go hub to hub", id, e.Side)
+		}
+		if strings.HasPrefix(e.Auth, "relayauth ") && e.Side == wire.SideAnonymous {
+			t.Errorf("%s: a relayauth-signed route on the anonymous side", id)
+		}
+	}
+	for id, want := range map[string]string{
+		"GET /v4/push": wire.SideSigned, "POST /v4/mailbox/standby": wire.SideSigned,
+		"POST /v4/mailbox/standby:leave": wire.SideSigned, "POST /v4/peer/tokens": wire.SideSigned,
+		"GET /v4/watch": wire.SideAnonymous, "GET /v4/hubs": wire.SideAnonymous, "GET /v4/hub/record": wire.SideAnonymous,
+		"GET /v4/relays": wire.SideAnonymous, "POST /v4/peer/admit": wire.SideAnonymous, "POST /v4/peer/withdraw": wire.SideAnonymous,
+		"POST /relay/send": wire.SideByAccess, "POST /relay/status": wire.SideAnonymous,
+		"POST /fed/v4/peer-admit": wire.SidePeerHub, "POST /fed/v4/peer-ban": wire.SidePeerHub,
+		"POST /fed/v4/standby:bucket": wire.SidePeerHub, "GET /fed/v4/roster": wire.SidePeerHub, "GET /fed/v4/events": wire.SidePeerHub,
+	} {
+		if got[id] != want {
+			t.Errorf("%s: side %q, want %q (connectivity v2 4.2.6)", id, got[id], want)
+		}
+	}
+	if r.HubAPI.Wire != 4 {
+		t.Errorf("hub_api.wire = %d, want 4", r.HubAPI.Wire)
+	}
+}
+
+// The ws_frames table (connectivity v2 3.1.4, 3.2, 3.4.6): well-formed, every reason a hub code,
+// every member type one the frame validator knows.
+func TestRegistryWSFrames(t *testing.T) {
+	r := reg(t)
+	types := map[string]bool{"uint": true, "aid": true, "b64url": true, "string": true, "bool": true, "array": true, "object": true, "enum": true, "reason": true}
+	ofs := map[string]bool{"uint": true, "aid": true, "string": true, "b64url16": true}
+	want := map[string][]string{
+		"push":       {"hello", "sub_ok", "sub_err", "mail", "acked", "notice", "moved", "bye", "err", "sub", "unsub", "ack", "defer", "redo", "notice_req"},
+		"watch":      {"hello", "watch", "status", "got", "err"},
+		"fed_events": {"gone", "err"},
+	}
+	if len(r.WSFrames) != len(want) {
+		t.Fatalf("%d channels, want %d", len(r.WSFrames), len(want))
+	}
+	var checkFields func(where string, fs []*wire.Field)
+	checkFields = func(where string, fs []*wire.Field) {
+		seen := map[string]bool{}
+		for _, f := range fs {
+			w := where + "." + f.Name
+			if f.Name == "" || f.Name == "t" || seen[f.Name] {
+				t.Errorf("%s: empty, reserved or repeated member name", w)
+			}
+			seen[f.Name] = true
+			if !types[f.Type] {
+				t.Errorf("%s: type %q", w, f.Type)
+			}
+			if f.Req != "must" && f.Req != "may" {
+				t.Errorf("%s: req %q", w, f.Req)
+			}
+			if f.Type == "array" && (f.Max == 0 || f.Min < 1 || f.Min > f.Max || (f.Of == "") == (len(f.Fields) == 0)) {
+				t.Errorf("%s: an array needs 1 <= min <= max and exactly one of of and fields", w)
+			}
+			if f.Of != "" && !ofs[f.Of] {
+				t.Errorf("%s: of %q", w, f.Of)
+			}
+			if f.Type == "enum" && len(f.Values) == 0 {
+				t.Errorf("%s: enum without values", w)
+			}
+			if f.Size != 0 && f.Type != "b64url" {
+				t.Errorf("%s: size on a %s", w, f.Type)
+			}
+			for _, m := range f.Together {
+				ok := false
+				for _, g := range f.Fields {
+					ok = ok || (g.Name == m && g.Req == "may")
+				}
+				if !ok {
+					t.Errorf("%s: together names %q, which is not an optional member of its items", w, m)
+				}
+			}
+			checkFields(w, f.Fields)
+		}
+	}
+	for _, c := range r.WSFrames {
+		names := want[c.Channel]
+		if names == nil {
+			t.Errorf("unknown channel %q", c.Channel)
+			continue
+		}
+		if r.Channel(c.Channel) != c {
+			t.Errorf("Channel(%q) does not return it", c.Channel)
+		}
+		var got []string
+		for _, f := range c.Frames {
+			got = append(got, f.T)
+			if _, ok := c.MaxBytes[f.Dir]; !ok && f.Dir != "both" {
+				t.Errorf("%s %s: direction %q has no size limit", c.Channel, f.T, f.Dir)
+			}
+			if c.Frame(f.T, f.Dir) == nil {
+				t.Errorf("%s: Frame(%q, %q) is nil", c.Channel, f.T, f.Dir)
+			}
+			checkFields(c.Channel+" "+f.T, f.Fields)
+			for _, m := range f.OneOf {
+				ok := false
+				for _, g := range f.Fields {
+					ok = ok || (g.Name == m && g.Req == "may")
+				}
+				if !ok {
+					t.Errorf("%s %s: one_of names %q, which is not an optional member", c.Channel, f.T, m)
+				}
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(names, ",") {
+			t.Errorf("%s frames %v, want %v", c.Channel, got, names)
+		}
+		for _, code := range c.Reasons {
+			if r.Reason("hub", code) == nil {
+				t.Errorf("%s: reason %q is not a hub code", c.Channel, code)
+			}
+		}
+		codes := map[int]bool{}
+		for _, cc := range c.Close {
+			if codes[cc.Code] || !(cc.Code == 1000 || cc.Code == 1009 || (cc.Code >= 4000 && cc.Code <= 4999)) {
+				t.Errorf("%s: close code %d repeated or outside 1000, 1009, 4000-4999", c.Channel, cc.Code)
+			}
+			codes[cc.Code] = true
+		}
+		if !codes[4400] {
+			t.Errorf("%s: no close code 4400 for a bad frame", c.Channel)
+		}
+	}
+	if w := r.Channel("watch"); w != nil {
+		codes := map[int]bool{}
+		for _, cc := range w.Close {
+			codes[cc.Code] = true
+		}
+		if !codes[4000] || !codes[4401] {
+			t.Error("watch: close codes 4000 (lifetime) and 4401 (no watch frame within 10 s) are required (rev 3)")
+		}
 	}
 }

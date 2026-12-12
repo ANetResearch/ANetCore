@@ -65,8 +65,13 @@ func TestGRANT_1(t *testing.T) {
 			if err != nil || !bytes.Equal(c.Body, gv.CapBodyCBOR) || !bytes.Equal(c.Sig, gv.CapSig) {
 				t.Fatalf("SignCap: %x %x (%v)", c.Body, c.Sig, err)
 			}
-			g := &Grant{Cap: *c, HolderSeed: gv.HolderSeed, Home: gv.Home, IX: gv.IX, P2P: gv.P2P, Pay: gv.Pay}
+			g := &Grant{Cap: *c, HolderSeed: gv.HolderSeed, Home: gv.Home, IX: gv.IX, Pay: gv.Pay}
 			b, err := g.Marshal()
+			if err == nil && gv.P2P != nil {
+				// The retired key 5 is never written (wire 4); a 0.3.x issuer's grant that carries it
+				// is the same grant with the key added, and it is kept without it.
+				b = withRawKey(t, b, 5, enc(t, *gv.P2P))
+			}
 			if err != nil || !bytes.Equal(b, gv.Grant) {
 				t.Fatalf("Grant encodes to %x, file %x (%v)", b, gv.Grant, err)
 			}
@@ -80,7 +85,7 @@ func TestGRANT_1(t *testing.T) {
 			if !reflect.DeepEqual(kept, g) || !reflect.DeepEqual(*kb, body) {
 				t.Fatalf("CheckGrant kept %+v %+v", kept, kb)
 			}
-			for name, on := range map[string]bool{"ix": g.IX != nil, "p2p": g.P2P != nil, "pay": g.Pay != nil} {
+			for name, on := range map[string]bool{"ix": g.IX != nil, "p2p": gv.P2P != nil, "pay": g.Pay != nil} {
 				if on {
 					fields[name] = true
 				}
@@ -118,10 +123,13 @@ type grantScene struct {
 	signer     ed25519.PrivateKey // the key Cap.sig is made with
 	seed       []byte             // the grant's holder seed
 	home       string
-	ix, p2p    *string
+	ix, p2p    *string // p2p: the retired key 5, added to the encoding as a 0.3.x issuer wrote it
 	pay        *bool
-	extraKey   bool // add the unregistered key 7 to the grant
+	peer       *PeerCred
+	mbox       *[]string
+	extraKey   bool // add the unregistered key 9 to the grant
 	from, inIX string
+	ts         uint64 // the message time (inner key 7)
 	keys       EncKeySet
 	now        uint64
 }
@@ -138,10 +146,32 @@ func newGrantScene() *grantScene {
 		body: CapBody{Type: CapType, Owner: "bafyissuer", Epoch: 5, CapID: bytes.Repeat([]byte{9}, CapIDLen),
 			Class: CapClassContact, CapExp: t0 + 7*dayMS, Holder: holder.Public().(ed25519.PublicKey)},
 		signer: mbox, seed: holder.Seed(), home: testHomeAID,
-		from: "bafyissuer", inIX: "ix-1",
+		from: "bafyissuer", inIX: "ix-1", ts: t0,
 		keys: EncKeySet{AID: "bafyissuer", Mbox: Mbox{Epoch: 5, Pub: mbox.Public().(ed25519.PublicKey)}},
 		now:  t0,
 	}
+}
+
+// testPeerCred is a valid PeerCred (relay and one direct address) that expires with the scene's
+// capability.
+func testPeerCred() *PeerCred {
+	id := ed25519.NewKeyFromSeed(goldenSeed("GRANT-1", "test/endpoint")).Public().(ed25519.PublicKey)
+	return &PeerCred{V: PeerCredProfileIroh, ID: id, Relay: "https://hub.example:8443/",
+		Direct: [][]byte{{203, 0, 113, 7, 0xa2, 0xa9}}, Exp: t0 + 7*dayMS}
+}
+
+// testHub2AID is a second hub AID for Grant key 8, distinct from testHomeAID.
+const testHub2AID = "bafyreid2jrb5uddzp3kn4drg3xhthqrfuy3wirbvjlhnpdj5rq4jzm4x7y"
+
+// withRawKey returns the grant encoding b with key k set to the encoded value v.
+func withRawKey(t *testing.T, b []byte, k uint64, v []byte) []byte {
+	t.Helper()
+	m, err := decodeFields(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m[k] = v
+	return mustMarshalFields(t, m)
 }
 
 func (s *grantScene) grantBytes(t *testing.T) []byte {
@@ -162,23 +192,27 @@ func (s *grantScene) grantBytes(t *testing.T) []byte {
 		m[2] = []byte{0x19, 0, byte(e)}
 		b = mustMarshalFields(t, m)
 	}
-	g := Grant{Cap: Cap{Body: b, Sig: ed25519.Sign(s.signer, b)}, HolderSeed: s.seed, Home: s.home, IX: s.ix, P2P: s.p2p, Pay: s.pay}
+	g := Grant{Cap: Cap{Body: b, Sig: ed25519.Sign(s.signer, b)}, HolderSeed: s.seed, Home: s.home, IX: s.ix, Pay: s.pay,
+		Peer: s.peer, Mbox: s.mbox}
 	out := enc(t, g)
+	if s.p2p != nil {
+		out = withRawKey(t, out, 5, enc(t, *s.p2p))
+	}
 	if s.extraKey {
-		m, err := decodeFields(out)
-		if err != nil {
-			t.Fatal(err)
-		}
-		m[7] = enc(t, "x")
-		out = mustMarshalFields(t, m)
+		out = withRawKey(t, out, 9, enc(t, "x"))
 	}
 	return out
+}
+
+func (s *grantScene) inner(t *testing.T) *SealedInner {
+	t.Helper()
+	return &SealedInner{From: s.from, IX: s.inIX, TS: s.ts, Grant: s.grantBytes(t)}
 }
 
 func (s *grantScene) check(t *testing.T) error {
 	t.Helper()
 	keys := s.keys
-	_, _, err := CheckGrant(&SealedInner{From: s.from, IX: s.inIX, Grant: s.grantBytes(t)}, &keys, s.now)
+	_, _, err := CheckGrant(s.inner(t), &keys, s.now)
 	return err
 }
 
@@ -205,6 +239,8 @@ func TestCheckGrantOrder(t *testing.T) {
 		{"ix", func(s *grantScene) { s.ix = strp("ix-other") }},
 		{"p2p", func(s *grantScene) { s.p2p, s.body.Class = strp("192.0.2.1:1"), CapClassStranger }},
 		{"pay", func(s *grantScene) { s.pay, s.ix = boolp(true), strp(s.inIX) }},
+		{"peer", func(s *grantScene) { s.peer, s.body.Class = testPeerCred(), CapClassStranger }},
+		{"mbox", func(s *grantScene) { s.mbox, s.body.Class = MboxList(testHub2AID), CapClassStranger }},
 	}
 	if err := newGrantScene().check(t); err != nil {
 		t.Fatalf("the unbroken scene is refused: %v", err)
@@ -244,11 +280,45 @@ func TestCheckGrantOrder(t *testing.T) {
 		"cap_exp at the upper edge":       {"", func(s *grantScene) { s.body.CapExp = s.now + CapExpMaxAheadMS }},
 		"ix of the grant, none in inner":  {"ix", func(s *grantScene) { s.ix, s.inIX = strp("ix-1"), "" }},
 		"empty ix in the grant, inner ix": {"ix", func(s *grantScene) { s.ix = strp("") }},
+		// Wire 4: keys 7 and 8 (connectivity v2 §4.2.1); key 5 retired, type-checked and ignored.
+		"contact peer with peer and two mbox entries": {"", func(s *grantScene) {
+			s.peer, s.mbox, s.pay = testPeerCred(), MboxList(testHub2AID, "bafyreihnnooeomsi5widaw5oc2xiisivmuipzalyxxb7mybqwu4uj7ipay"), boolp(true)
+		}},
+		"contact peer with retired p2p, peer and mbox": {"", func(s *grantScene) {
+			s.p2p, s.peer, s.mbox = strp("192.0.2.1:1"), testPeerCred(), MboxList()
+		}},
+		"empty mbox in a one-shot grant": {"", func(s *grantScene) { s.mbox, s.ix = MboxList(), strp(s.inIX) }},
+		"mbox entries in a contact grant with ix (4.2.1: class contact only)": {"", func(s *grantScene) {
+			s.mbox, s.ix = MboxList(testHub2AID), strp(s.inIX)
+		}},
+		"empty mbox in a stranger grant":  {"", func(s *grantScene) { s.mbox, s.body.Class = MboxList(), CapClassStranger }},
+		"mbox entries in a stranger peer": {"mbox", func(s *grantScene) { s.mbox, s.body.Class = MboxList(testHub2AID), CapClassStranger }},
+		"peer in a one-shot grant":        {"peer", func(s *grantScene) { s.peer, s.ix = testPeerCred(), strp(s.inIX) }},
+		"peer exp after cap_exp": {"peer", func(s *grantScene) {
+			s.peer = testPeerCred()
+			s.peer.Exp = s.body.CapExp + 1
+		}},
+		"peer exp 14 days after the message": {"", func(s *grantScene) {
+			s.body.CapExp, s.peer = s.ts+20*dayMS, testPeerCred()
+			s.peer.Exp = s.ts + PeerCredMaxLifetimeMS
+		}},
+		"peer exp 14 days and 1 ms after the message": {"peer", func(s *grantScene) {
+			s.body.CapExp, s.peer = s.ts+20*dayMS, testPeerCred()
+			s.peer.Exp = s.ts + PeerCredMaxLifetimeMS + 1
+		}},
+		"mbox entry equal to home": {"decode", func(s *grantScene) { s.mbox = MboxList(s.home) }},
+		"mbox with three entries": {"decode", func(s *grantScene) {
+			s.mbox = MboxList(testHub2AID, testHomeAID+"x", "bafyreihnnooeomsi5widaw5oc2xiisivmuipzalyxxb7mybqwu4uj7ipay")
+		}},
+		"mbox entry repeated":        {"decode", func(s *grantScene) { s.mbox = MboxList(testHub2AID, testHub2AID) }},
+		"mbox entry not an AID":      {"decode", func(s *grantScene) { s.mbox = MboxList("hub2.example") }},
+		"peer without relay or addr": {"decode", func(s *grantScene) { s.peer = testPeerCred(); s.peer.Relay, s.peer.Direct = "", nil }},
+		"retired p2p malformed":      {"decode", func(s *grantScene) { s.p2p = strp("192.0.2.1") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newGrantScene()
 			if c.break_ == nil { // no key set at all
-				_, _, err := CheckGrant(&SealedInner{From: s.from, IX: s.inIX, Grant: s.grantBytes(t)}, nil, s.now)
+				_, _, err := CheckGrant(s.inner(t), nil, s.now)
 				wantStep(t, err, c.step)
 				return
 			}
@@ -285,13 +355,13 @@ func TestCheckGrantInputs(t *testing.T) {
 // null pay or p2p would slip past the placement rules; so each is refused at decode.
 func TestGrantNullIsNotAbsent(t *testing.T) {
 	s := newGrantScene()
-	s.p2p, s.pay = strp("192.0.2.1:1"), boolp(false)
+	s.p2p, s.pay, s.peer, s.mbox = strp("192.0.2.1:1"), boolp(false), testPeerCred(), MboxList(testHub2AID)
 	peer := s.grantBytes(t)
 	one := newGrantScene()
 	one.ix = strp(one.inIX)
 	oneShot := one.grantBytes(t)
 	check := func(g []byte) error {
-		_, _, err := CheckGrant(&SealedInner{From: s.from, IX: s.inIX, Grant: g}, &s.keys, s.now)
+		_, _, err := CheckGrant(&SealedInner{From: s.from, IX: s.inIX, TS: s.ts, Grant: g}, &s.keys, s.now)
 		return err
 	}
 	for _, g := range [][]byte{peer, oneShot} {
@@ -304,7 +374,7 @@ func TestGrantNullIsNotAbsent(t *testing.T) {
 		key  uint64
 	}{
 		"cap": {peer, 1}, "holder_seed": {peer, 2}, "home": {peer, 3},
-		"ix": {oneShot, 4}, "p2p": {peer, 5}, "pay": {peer, 6},
+		"ix": {oneShot, 4}, "p2p": {peer, 5}, "pay": {peer, 6}, "peer": {peer, 7}, "mbox": {peer, 8},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, err := decodeFields(c.base)
@@ -341,10 +411,12 @@ func TestGrantMarshal(t *testing.T) {
 		t.Fatalf("a grant with the fewest fields has keys %v (%v)", m, err)
 	}
 	for name, g := range map[string]Grant{
-		"pay false": {Cap: *c, HolderSeed: s.seed, Home: s.home, Pay: boolp(false)},
-		"empty ix":  {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("")},
-		"every key": {Cap: *c, HolderSeed: s.seed, Home: s.home, P2P: strp("192.0.2.1:1"), Pay: boolp(true)},
-		"one-shot":  {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("ix-1")},
+		"pay false":                    {Cap: *c, HolderSeed: s.seed, Home: s.home, Pay: boolp(false)},
+		"empty ix":                     {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("")},
+		"every key":                    {Cap: *c, HolderSeed: s.seed, Home: s.home, Pay: boolp(true), Peer: testPeerCred(), Mbox: MboxList(testHub2AID)},
+		"one-shot":                     {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("ix-1")},
+		"one-shot with the empty mbox": {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("ix-1"), Mbox: MboxList()},
+		"contact with ix and entries":  {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("ix-1"), Mbox: MboxList(testHub2AID)},
 	} {
 		b, err := g.Marshal()
 		if err != nil {
@@ -366,25 +438,35 @@ func TestGrantMarshal(t *testing.T) {
 	c3b, _ := class3.Marshal()
 	other := ed25519.NewKeyFromSeed(goldenSeed("GRANT-1", "test/other"))
 	for name, g := range map[string]*Grant{
-		"nil":                     nil,
-		"no cap":                  {HolderSeed: s.seed, Home: s.home},
-		"short cap sig":           {Cap: Cap{Body: c.Body, Sig: c.Sig[:10]}, HolderSeed: s.seed, Home: s.home},
-		"cap body not a CapBody":  {Cap: Cap{Body: []byte("x"), Sig: c.Sig}, HolderSeed: s.seed, Home: s.home},
-		"cap body of class 3":     {Cap: Cap{Body: c3b, Sig: c.Sig}, HolderSeed: s.seed, Home: s.home},
-		"holder seed of 31 bytes": {Cap: *c, HolderSeed: s.seed[:31], Home: s.home},
-		"another holder seed":     {Cap: *c, HolderSeed: other.Seed(), Home: s.home},
-		"empty home":              {Cap: *c, HolderSeed: s.seed},
-		"home with U+0000":        {Cap: *c, HolderSeed: s.seed, Home: "a\x00b"},
-		"home not an AID":         {Cap: *c, HolderSeed: s.seed, Home: "hub.example"},
-		"empty p2p":               {Cap: *c, HolderSeed: s.seed, Home: s.home, P2P: strp("")},
-		"p2p without a port":      {Cap: *c, HolderSeed: s.seed, Home: s.home, P2P: strp("192.0.2.1")},
-		"p2p in a stranger grant": {Cap: *sc, HolderSeed: s.seed, Home: s.home, P2P: strp("192.0.2.1:1")},
-		"p2p in a one-shot grant": {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("i"), P2P: strp("192.0.2.1:1")},
-		"pay in a one-shot grant": {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("i"), Pay: boolp(true)},
+		"nil":                      nil,
+		"no cap":                   {HolderSeed: s.seed, Home: s.home},
+		"short cap sig":            {Cap: Cap{Body: c.Body, Sig: c.Sig[:10]}, HolderSeed: s.seed, Home: s.home},
+		"cap body not a CapBody":   {Cap: Cap{Body: []byte("x"), Sig: c.Sig}, HolderSeed: s.seed, Home: s.home},
+		"cap body of class 3":      {Cap: Cap{Body: c3b, Sig: c.Sig}, HolderSeed: s.seed, Home: s.home},
+		"holder seed of 31 bytes":  {Cap: *c, HolderSeed: s.seed[:31], Home: s.home},
+		"another holder seed":      {Cap: *c, HolderSeed: other.Seed(), Home: s.home},
+		"empty home":               {Cap: *c, HolderSeed: s.seed},
+		"home with U+0000":         {Cap: *c, HolderSeed: s.seed, Home: "a\x00b"},
+		"home not an AID":          {Cap: *c, HolderSeed: s.seed, Home: "hub.example"},
+		"pay in a one-shot grant":  {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("i"), Pay: boolp(true)},
+		"peer in a stranger grant": {Cap: *sc, HolderSeed: s.seed, Home: s.home, Peer: testPeerCred()},
+		"peer in a one-shot grant": {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("i"), Peer: testPeerCred()},
+		"peer of profile 2":        {Cap: *c, HolderSeed: s.seed, Home: s.home, Peer: func() *PeerCred { p := testPeerCred(); p.V = 2; return p }()},
+		"peer exp after cap_exp":   {Cap: *c, HolderSeed: s.seed, Home: s.home, Peer: func() *PeerCred { p := testPeerCred(); p.Exp = s.body.CapExp + 1; return p }()},
+		"mbox entries in stranger": {Cap: *sc, HolderSeed: s.seed, Home: s.home, Mbox: MboxList(testHub2AID)},
+		"mbox entry equal to home": {Cap: *c, HolderSeed: s.seed, Home: s.home, Mbox: MboxList(s.home)},
+		"mbox with three entries":  {Cap: *c, HolderSeed: s.seed, Home: s.home, Mbox: MboxList(testHub2AID, s.home+"a", s.home+"b")},
 	} {
 		if _, err := g.Marshal(); ReasonOf(err) != ReasonInvalidInput {
 			t.Errorf("%s: %v, want invalid-input", name, err)
 		}
+	}
+	// A pointer to a nil list is the empty array, never CBOR null.
+	var none []string
+	if b, err := (&Grant{Cap: *c, HolderSeed: s.seed, Home: s.home, Mbox: &none}).Marshal(); err != nil {
+		t.Fatal(err)
+	} else if m, err := decodeFields(b); err != nil || !bytes.Equal(m[8], []byte{0x80}) {
+		t.Fatalf("key 8 of a nil list: %x (%v)", m[8], err)
 	}
 	if k := base.HolderKey(); !bytes.Equal(k, ed25519.NewKeyFromSeed(s.seed)) {
 		t.Fatal("HolderKey is not the key of the seed")

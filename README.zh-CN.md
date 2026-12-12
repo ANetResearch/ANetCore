@@ -24,10 +24,10 @@ ANetCore 定义各 ANet 实现之间必须保持一致的字节表示，包括�
 ## 使用
 
 ```sh
-go get github.com/ANetResearch/ANetCore@v0.16.0
+go get github.com/ANetResearch/ANetCore@v0.17.0
 ```
 
-**兼容性：** anet 0.3.0 和 ANetHub 0.3.0 要求使用 v0.16.0，该版本实现 hub 线协议第 3 版。此版本引入不兼容的线协议变更：所有身份均须重新创建，不迁移任何数据。0.2.x 节点和 Hub 无法与其互操作。参见 [CHANGELOG.md](CHANGELOG.md)。
+**兼容性：** anet 0.4.0 和 ANetHub 0.4.0 要求使用 v0.17.0，该版本在 hub 线协议第 3 版之外实现第 4 版（connectivity v2）。第 3 版对象的编码保持不变，现有身份继续有效。v0.16.0 引入了相对 0.2.x 的不兼容变更：0.2.x 节点和 Hub 无法与上述任一版本互操作。参见 [CHANGELOG.md](CHANGELOG.md)。
 
 发布版本以 Git 标签提供，作为 Go 模块使用。`go` 命令通过公共校验和数据库（[sum.golang.org](https://sum.golang.org)）验证这些版本；`go mod verify` 则重新验证本地模块缓存。
 
@@ -114,6 +114,14 @@ ANetCore 提供守护进程和 Hub 共用的协议构造。线协议类型只定
 | **支付与证据** | 定义 x402 v2 对象、`anet-credit`、承诺式收据、一次性评价密钥和负债证明 | 账户可检查其余额是否计入 Hub 公布的总额 |
 | **线协议注册表与向量** | 注册线协议值，并对照代码、文档和一致性向量进行检查 | 缺少向量覆盖会导致构建失败；已停用的值不得复用 |
 
+## v0.17.0 新增内容
+
+- **Hub 线协议第 4 版：** 线协议注册表 0.4.0，为每条路由标明调用侧；新增推送、送达状态订阅和联邦事件通道及其帧，以及新的原因码、签名标签和 relayauth 动作。
+- **联邦名册与 Hub 记录：** 联邦密钥状态支持密钥交接，并为已指定的下一密钥设置启用时限；Hub 记录依据名册和该 Hub 的密钥事件日志验证。
+- **点对点凭据：** Grant 键 7 携带签发方的点对点凭据（端点 ID、中继、直连地址）；Grant 键 8 指定备用信箱 Hub；提供点对点链路的请求头与应答，以及与 TLS 密钥共享绑定的 SNI 探测标识。
+- **不可关联的中继准入：** 基于 RFC 9497 VOPRF（ristretto255-SHA512）的令牌；令牌密钥对每个 Hub 和每周不可更改，使用前须经第二个名册 Hub 确认。
+- **测试向量：** connectivity v2 的全部向量在 Go 中逐位复现，并由独立的 ristretto255 与 VOPRF Python 实现交叉验证。
+
 ## v0.16.0 新增内容
 
 - **Envelope v2：** 使用 HPKE（RFC 9180）先签名后封装，可选用每次交互的专用密钥增加第二层封装。移除、替换或添加封装层均会导致签名验证失败。
@@ -165,6 +173,10 @@ ANetCore 提供守护进程和 Hub 共用的协议构造。线协议类型只定
 | `payment` | x402 v2 线协议对象和 `anet-credit` 方案 | [anet-credit](https://github.com/ANetResearch/ANet/blob/main/docs/a2a/x402-scheme-anet-credit.md) |
 | `evidence` | 带盐值承诺的收据、使用一次性密钥的评价、Hub 证明 | [线协议键](docs/wire-keys.md#evidence-reviews-and-liabilities) |
 | `ael` | 每个身份独立的签名只追加哈希链；Hub 供应周期记录 | [线协议键](docs/wire-keys.md#carried-signed-objects) |
+| `fedroster` | 联邦名册与密钥状态；Hub 记录；令牌密钥日志及其第二来源确认 | [线协议键](docs/wire-keys.md) |
+| `peerwire` | 点对点链路请求头与应答、端点密钥文件、SNI 探测标识 | [线协议键](docs/wire-keys.md) |
+| `peertoken` | 中继准入令牌：VOPRF 签发、最终化与兑换；持有证明；令牌文件 | RFC 9497 · [circl 审查](docs/circl-review.md) |
+| `wire/wsframe` | 依据注册表严格校验 Hub 的 WebSocket 帧 | [注册表](wire/registry.json) |
 | `liabtree` | 余额的 Merkle 求和树；拒绝在兄弟节点之间转移数值的证明 | [线协议键](docs/wire-keys.md#evidence-reviews-and-liabilities) |
 | `regpow` | 面向开放注册的 Hub 的注册工作量证明（22 位） | [线协议键](docs/wire-keys.md#labels-and-type-tags) |
 | `tsir` | TaskDoc 及其 CID；封闭且有界的谓词演算 | [线协议键](docs/wire-keys.md#task-documents) |

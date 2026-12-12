@@ -89,6 +89,8 @@ var groupTitles = []struct{ id, title string }{
 	{"tsir", "Task documents"},
 	{"local", "Local files"},
 	{"module", "ANet module objects"},
+	{"peer", "Peer credential and peer link"},
+	{"federation", "Federation"},
 }
 
 func presence(k *wire.Key) string {
@@ -172,6 +174,19 @@ func fields(d *doc, title string, b *wire.Body) {
 			typ := f.Type
 			if len(f.Values) > 0 {
 				typ += ": " + codes(f.Values)
+			}
+			switch {
+			case f.Of != "":
+				typ += " of " + f.Of
+			}
+			switch {
+			case f.Size > 0:
+				typ += fmt.Sprintf(" (%d bytes)", f.Size)
+			case f.Min > 0 || f.Max > 0:
+				typ += fmt.Sprintf(" (%d–%d)", f.Min, f.Max)
+			}
+			if len(f.Together) > 0 {
+				typ += "; " + strings.Join(f.Together, " and ") + " together"
 			}
 			pres := map[string]string{"must": "required", "may": "optional", "cond": "conditional"}[f.Req]
 			d.p("| %s | %s | %s | %s |", code(prefix+f.Name), typ, cell(pres), cell(f.Note))
@@ -323,7 +338,7 @@ func Render(r *wire.Registry) []byte {
 	for _, e := range r.HubAPI.Endpoints {
 		d.p("#### `%s %s`", e.Method, e.Path)
 		d.p("")
-		d.p("Authentication: %s.", e.Auth)
+		d.p("Authentication: %s. Side: %s.", e.Auth, e.Side)
 		d.p("")
 		fields(d, "Request", e.Request)
 		fields(d, "Response", e.Response)
@@ -339,16 +354,57 @@ func Render(r *wire.Registry) []byte {
 	d.p("Removed: %s.", strings.Join(r.HubAPI.Removed, "; "))
 	d.p("")
 
-	d.p("## p2p frames (v %d)", r.P2P.Version)
+	d.p("## WebSocket frames")
 	d.p("")
-	d.p("| Op | Direction | Members | Optional | Notes |")
-	d.p("|---|---|---|---|---|")
-	for _, f := range r.P2P.Frames {
-		d.p("| %s | %s | %s | %s | %s |", code(f.Op), cell(f.Dir), codes(f.Fields), codes(f.May), cell(f.Note))
+	d.p("Every frame is one WebSocket text message holding one JSON object whose member `t` names the frame.")
+	d.p("Decoding is strict: an unknown or duplicate member, a missing required member, a wrong type, a")
+	d.p("non-integer number or one above 2^53-1, or U+0000 in a string is `bad_frame`. Types: `aid` is an AID;")
+	d.p("`reason` a hub reason code; `b64url` base64url without padding, strict, with its decoded size where")
+	d.p("fixed.")
+	d.p("")
+	for _, c := range r.WSFrames {
+		title := "`GET " + c.Path + "`"
+		if c.Subprotocol != "" {
+			title += ", subprotocol `" + c.Subprotocol + "`"
+		}
+		d.p("### %s (%s)", c.Channel, title)
+		d.p("")
+		d.p("Authentication: %s.", c.Auth)
+		d.p("")
+		dirs := make([]string, 0, len(c.MaxBytes))
+		for k := range c.MaxBytes {
+			dirs = append(dirs, k)
+		}
+		sort.Strings(dirs)
+		lim := make([]string, len(dirs))
+		for i, k := range dirs {
+			lim[i] = fmt.Sprintf("from %s %d bytes", k, c.MaxBytes[k])
+		}
+		d.p("Largest message: %s.", strings.Join(lim, ", "))
+		d.p("")
+		for _, f := range c.Frames {
+			extra := ""
+			if len(f.OneOf) > 0 {
+				extra = "; exactly one of " + codes(f.OneOf)
+			}
+			if f.Note != "" {
+				extra += "; " + f.Note
+			}
+			fields(d, fmt.Sprintf("Frame %s from %s%s", code(f.T), f.Dir, extra), &wire.Body{Fields: f.Fields})
+		}
+		d.p("| Close code | Meaning |")
+		d.p("|---|---|")
+		for _, cc := range c.Close {
+			d.p("| %d | %s |", cc.Code, cell(cc.Note))
+		}
+		d.p("")
+		d.p("Reasons: %s.", codes(c.Reasons))
+		d.p("")
+		if c.Note != "" {
+			d.p("%s.", strings.TrimSuffix(c.Note, "."))
+			d.p("")
+		}
 	}
-	d.p("")
-	d.p("Removed: %s.", strings.Join(r.P2P.Removed, ", "))
-	d.p("")
 
 	d.p("## Control plane")
 	d.p("")

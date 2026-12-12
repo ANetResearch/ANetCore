@@ -7,7 +7,9 @@ with CoreDet-CBOR, CIDs, HPKE (RFC 9180, with Export), HKDF and XChaCha20-Poly13
 below. The Go tests read the files this script writes and must open or reproduce them byte for
 byte. The CI job golden-xcheck runs `check`: it regenerates every vector registered here and
 compares it with the file in the repository, so a file that drifts from its generator, or a
-generator that drifts from its file, fails.
+generator that drifts from its file, fails. The connectivity v2 vectors (ANetCore v0.17, Appendix A
+of the design, with ristretto255 and the RFC 9497 VOPRF) are in gen_v017.py beside this file, which
+registers its generators and known-answer tests here; every command below covers them.
 
 Commands
   check (default)  run the known-answer tests, regenerate every registered vector and compare it
@@ -733,6 +735,12 @@ def selftest():
     _kat_coredet()
     _kat_primitives()
     _kat_hpke()
+    for hook in SELFTESTS:
+        hook()
+
+
+# Known-answer tests of companion generator files (gen_v017.py: ristretto255, RFC 9497).
+SELFTESTS: list = []
 
 
 # ---------------------------------------------------------------------------------------------
@@ -3399,6 +3407,21 @@ def relayauth3_pins() -> list[tuple[str, str]]:
         ("fed_clear", "peer-hub", "POST", "/fed/v3/clear", b'{"receipts":[]}'),
         ("fed_status", "peer-hub", "POST", "/fed/v3/relay-status",
          b'{"items":[{"rid":"' + b"A" * 22 + b'","handle":"' + b"A" * 22 + b'"}]}'),
+        # Wire 4 (connectivity v2, ANetCore v0.17): the push subscription (its body is the hello
+        # nonce, 0x00 and the dialled authority), token issuance, standby mailboxes, and the
+        # /fed/v4 routes.
+        ("push", "agent", "GET", "/v4/push", bytes(range(32)) + b"\x00hub.agentnetwork.org.cn:8443"),
+        ("peer_token", "agent", "POST", "/v4/peer/tokens", b'{"kid":2922,"blinded":["ZnopGLRPQAsQV15NUTB9OBFWsr8bdr4iUAM7qTjYhF8"]}'),
+        ("standby", "agent", "POST", "/v4/mailbox/standby",
+         b'{"aid":"' + a.encode() + b'","kel":"oA","keys":"oA","notice":"oA","prev_seq":0}'),
+        ("standby_leave", "agent", "POST", "/v4/mailbox/standby:leave", b"{}"),
+        ("fed_peer_admit", "peer-hub", "POST", "/fed/v4/peer-admit",
+         b'{"items":[{"endpoint":"RN1OoP6I9wcSLYzVfrjptKNJwIsVr0K3oTNOUC761QQ","exp":1767830400000}]}'),
+        ("fed_peer_ban", "peer-hub", "POST", "/fed/v4/peer-ban",
+         b'{"items":[{"endpoint":"RN1OoP6I9wcSLYzVfrjptKNJwIsVr0K3oTNOUC761QQ","until":1769817600000}]}'),
+        ("fed_standby_bucket", "peer-hub", "POST", "/fed/v4/standby:bucket", b'{"prefix":"8A","bits":4}'),
+        ("fed_roster", "peer-hub", "GET", "/fed/v4/roster", b""),
+        ("fed_events", "peer-hub", "GET", "/fed/v4/events", b""),
     ]
     signer_aid = {"agent": SS_AGENT_AID, "peer-hub": SS_OTHER_HUB_AID}
     out = []
@@ -4541,6 +4564,18 @@ def _list(ws: Workspace) -> int:
         mark = "generator" if row["id"] in GENERATORS else ("no generator" if gen in PY_GENS else "-")
         print("%-18s %-10s %-12s %s" % (row["id"], gen, mark, "; ".join(states)))
     return 0
+
+
+# --- connectivity v2 (ANetCore v0.17): the vectors of Appendix A --------------------------------
+#
+# They live in gen_v017.py beside this file and register here, so check, write and list cover them.
+# gen_v017.py imports this module by the name gen_v016; when this file runs as a script it is
+# __main__, so it is entered under that name first and the import does not load a second copy.
+
+sys.modules.setdefault("gen_v016", sys.modules[__name__])
+import gen_v017  # noqa: E402
+
+SELFTESTS.append(gen_v017.selftest)
 
 
 def main(argv: list[str]) -> int:

@@ -301,7 +301,7 @@ func TestSEALED_2A(t *testing.T) {
 		want := CapBody{Type: CapType, Owner: v.Sender.AID, Epoch: 1, CapID: goldenSeed("SEALED-2A", "cap-id")[:CapIDLen],
 			Class: CapClassContact, CapExp: v.Inner.TS + 30*dayMS, Holder: holder.Public().(ed25519.PublicKey)}
 		if !reflect.DeepEqual(*body, want) || !bytes.Equal(g.HolderSeed, holder.Seed()) || g.Home != v.Witness.AID ||
-			g.IX != nil || g.P2P != nil || g.Pay != nil {
+			g.IX != nil || g.Pay != nil || g.Peer != nil || g.Mbox != nil {
 			t.Fatalf("grant %+v, cap body %+v", g, body)
 		}
 		// Go issues the same grant: the same capability bytes and signature, the same grant bytes.

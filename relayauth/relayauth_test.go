@@ -52,6 +52,8 @@ var allActions = []string{
 	ActionBalance, ActionLedger, ActionRedemptions, ActionKeys,
 	ActionSession, ActionRevoke, ActionReview, ActionLiabProof,
 	ActionFedForward, ActionFedBucket, ActionFedStatus, ActionFedCards, ActionFedSettle, ActionFedReviews, ActionFedClear,
+	ActionPush, ActionPeerToken, ActionStandby, ActionStandbyLeave,
+	ActionFedPeerAdmit, ActionFedPeerBan, ActionFedStandbyBucket, ActionFedRoster, ActionFedEvents,
 }
 
 // The v2 action strings are wire constants: the hub rebuilds the preimage from its own copy of the
@@ -63,6 +65,8 @@ func TestV2ActionNamesArePinned(t *testing.T) {
 		"balance", "ledger", "redemptions", "keys",
 		"session", "revoke", "review", "liab_proof",
 		"fed_forward", "fed_bucket", "fed_status", "fed_cards", "fed_settle", "fed_reviews", "fed_clear",
+		"push", "peer_token", "standby", "standby_leave",
+		"fed_peer_admit", "fed_peer_ban", "fed_standby_bucket", "fed_roster", "fed_events",
 	}
 	if len(allActions) != len(want) {
 		t.Fatalf("%d actions, want %d", len(allActions), len(want))

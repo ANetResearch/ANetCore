@@ -14,7 +14,8 @@ package golden
 //     not exist yet (the change that delivers it removes the marker); a retired vector must be
 //     gone unless it is marked todo, and must not be gone while it is;
 //   - every vector file is read by a Go test of its repository;
-//   - every vector the index says gen_v016.py writes has a generator there, and only those.
+//   - every vector the index says gen_v016.py writes has a generator there, and only those
+//     (gen_v016.py and the files it imports generators from, generatorFiles).
 //
 // The repositories other than ANetCore are checked when they sit next to this checkout (or under
 // Refs/); otherwise their rows are listed as not checked. ANET_GOLDEN_ALL_REPOS=1 turns a missing
@@ -46,6 +47,10 @@ const (
 	generatorPath = "py/gen_v016.py"
 	indexFormat   = "anet-golden-index/1"
 )
+
+// generatorFiles hold the @vector registrations golden-xcheck runs: gen_v016.py and gen_v017.py,
+// which it imports (the connectivity v2 vectors of ANetCore v0.17).
+var generatorFiles = []string{generatorPath, "py/gen_v017.py"}
 
 // The kinds of "gen": who produces a vector's bytes. pyGens are the kinds gen_v016.py writes.
 var (
@@ -579,9 +584,13 @@ func TestGoldenIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	py, err := os.ReadFile(generatorPath)
-	if err != nil {
-		t.Fatal(err)
+	var py []byte
+	for _, f := range generatorFiles {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		py = append(append(py, b...), '\n')
 	}
 	rv := viewOf(wire.MustLoad())
 	repos := findRepos(t)

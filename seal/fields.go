@@ -86,6 +86,9 @@ func rawUint(m fieldMap, k uint64) (uint64, error) {
 	if err := coredet.Unmarshal(raw, &v); err != nil {
 		return 0, fmt.Errorf("field %d: %w", k, err)
 	}
+	if err := canonicalValue(raw, v); err != nil {
+		return 0, fmt.Errorf("field %d: %w", k, err)
+	}
 	return v, nil
 }
 
@@ -99,6 +102,9 @@ func rawText(m fieldMap, k uint64) (string, error) {
 	}
 	var v string
 	if err := coredet.Unmarshal(raw, &v); err != nil {
+		return "", fmt.Errorf("field %d: %w", k, err)
+	}
+	if err := canonicalValue(raw, v); err != nil {
 		return "", fmt.Errorf("field %d: %w", k, err)
 	}
 	return v, nil
@@ -119,7 +125,25 @@ func rawBytes(m fieldMap, k uint64) ([]byte, error) {
 	if v == nil {
 		v = []byte{}
 	}
+	if err := canonicalValue(raw, v); err != nil {
+		return nil, fmt.Errorf("field %d: %w", k, err)
+	}
 	return v, nil
+}
+
+// canonicalValue requires raw to be the CoreDet encoding of v. decodeFields compares the map with
+// its values as received, so without this a value with a longer-than-needed head (an exp of
+// 0x1b 00000000 xxxxxxxx where 0x1a xxxxxxxx is the encoding) or an indefinite-length string
+// would pass: a second byte string for the same field.
+func canonicalValue(raw cbor.RawMessage, v any) error {
+	re, err := coredet.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(re, raw) {
+		return errors.New("not the canonical encoding")
+	}
+	return nil
 }
 
 // encodeField returns the CoreDet encoding of v for use as a fieldMap value.

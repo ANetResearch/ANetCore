@@ -45,6 +45,10 @@ const (
 	TypeMessage  = "anet.message/1"  // ChatMsg, both directions
 	TypeStatus   = "anet.status/1"   // StatusMsg, provider -> requester
 	TypeResult   = "anet.result/1"   // ResultResp, provider -> requester
+	// TypePeerCred is the grant-only message of a peer key rotation (connectivity v2 §4.2.3,
+	// SR-18): an empty body; its grant is a fresh contact peer grant carrying the new PeerCred
+	// (Grant key 7). A daemon processes the grant as for any message and runs no handler.
+	TypePeerCred = "anet.peercred/1"
 )
 
 // Outer envelope keys (core §2.1).

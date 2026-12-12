@@ -1,8 +1,8 @@
-# anet 0.3.0 wire keys
+# anet 0.4.0 wire keys
 
 <!-- Generated from wire/registry.json by `go run ./wire/gen`. Do not edit by hand. -->
 
-This is the register of everything anet 0.3.0 puts on the wire or under a signature: key numbers and
+This is the register of everything anet 0.4.0 puts on the wire or under a signature: key numbers and
 types of every CBOR object, domain-separation labels, relayauth actions, reason codes, the hub API,
 the control-plane fields other components rely on, A2A metadata keys and evidence events.
 `wire/registry.json` is the source; `TestWireRegistry` in each repository checks the code against it.
@@ -13,10 +13,10 @@ deterministic encoding, no tags); signed bodies travel as byte strings holding t
 
 ## Versions
 
-| | Layer | 0.3.0 | Where | Constant |
+| | Layer | 0.4.0 | Where | Constant |
 |---|---|---|---|---|
-| V1 | release | ANetCore v0.16.0; anet 0.3.0; ANetHub 0.3.0; ANetLink 0.2.0 (C1 v1) | Go module tags, go.mod | ANetHub internal/aghub RequiredAnet = "0.3.0" |
-| V2 | hub wire | X-ANet-Wire: 3 | request and response header | ANetHub wireVersion = 3; ANet hubapi.WireVersion = 3 |
+| V1 | release | ANetCore v0.17.0; anet 0.4.0; ANetHub 0.4.0; ANetLink 0.2.0 (C1 v1) | Go module tags, go.mod | ANetHub internal/aghub RequiredAnet = "0.4.0" |
+| V2 | hub wire | X-ANet-Wire: 4; 3 accepted on the light-node route set | request and response header | ANetHub wireVersion = 4; ANet hubapi.WireVersion = 4 |
 | V3 | outer envelope | v = 2: key 7 access required, key 8 exp optional | outer key 1 | seal.EnvelopeVersion = 2 |
 | V4 | HPKE info label | anet-seal/v2; second layer anet-ix/v2 | info map key 1 | seal.HPKELabel, seal.IXLabel |
 | V5 | layer-1 plaintext | Wrap (with or without a second layer) | Wrap | seal |
@@ -26,12 +26,13 @@ deterministic encoding, no tags); signed bodies travel as byte strings holding t
 | V9 | identity file | anet.identity/2 | file key 0 | identity |
 | V10 | new signed objects | anet.cap/1, anet.ksn/1, anet.receipt/2, anet.review/2, anet.review-att/1 | body key 0 | - |
 | V11 | relayauth | preimage anet-relay/v2/ unchanged; the action set of relayauth.actions; replay rule RC1 | X-ANet-* headers | relayauth |
-| V12 | p2p frames | v: 3: adds dack, addr; removes not_delivered, reach, reachable | frame v | ANet module/p2p WireVersion = 3; tools/anetpeer |
+| V12 | p2p frames | p2p frames removed (the out-of-process peer protocol and tools/anetpeer are gone; the transport is in process) | - | - |
 | V13 | C1 (ANet <-> ANetLink) | v1: CBOR only, /v1/* | URL path prefix | ANet provider/anetlink; ANetLink northbound/c1serv |
 | V14 | A2A card | anet-relay/v2 binding; anet-p2p/v1 and anet-pricing/v1 removed; anet-price/v1 (extended card only), anet-preview/v1 | card URIs | a2acard.BindingRelayURI; ANet module/card.go |
 | V15 | evidence and payment | evidence v2; supply chain v2 (anet.supply.epoch, ael VersionMajor2); vouchers removed | body key 0; ael EventType | evidence, ael |
 | V16 | local data | PRAGMA user_version = 3 (interactions.db, hub.db); enc_keys.cbor v = 2; removed config.json keys refuse to start | SQLite header; file key | ANet internal/runtime/interactions; ANetHub internal/aghub |
 | V17 | local A2A | A2A 1.0; error detail domain agentnetwork.org.cn | - | module/a2a |
+| V18 | peer link | anet/1: LinkDeliver, LinkAnswer; one bidirectional QUIC stream per envelope | QUIC ALPN | peerwire.ALPN |
 
 ## Objects
 
@@ -157,8 +158,10 @@ Capability handed to the recipient inside the sealed message (inner key 14).
 | 2 | `holder_seed` | `bstr` (32 bytes) | required | holder Ed25519 private seed |
 | 3 | `home` | `tstr` | required | issuer's hub AID (a routing hint, not a URL) |
 | 4 | `ix` | `tstr` | optional | present: a one-shot capability for this interaction only; must equal inner ix |
-| 5 | `p2p` | `tstr` | optional | issuer's direct address host:port; only with class = 1 and no key 4 |
+| 5 | — | — | retired | was `p2p`. retired in wire 4 (SR-23): never written; a decoder still type-checks it (text host:port, at most 262 bytes) and its placement (only with class = 1 and no key 4), then ignores the value |
 | 6 | `pay` | `bool` | optional | true: the issuer prices a capability; only without key 4 |
+| 7 | `peer` | `<PeerCred>` | optional | issuer's peer locator; only with class = 1 and no key 4; exp at most cap_exp and the message ts + 14 days |
+| 8 | `mbox` | `[tstr]` | optional | 0-2 standby hub AIDs, distinct, none equal to key 3; entries only with class = 1 (SR-21); the empty array states that the issuer parses keys 7 and 8 (SR-4) |
 
 #### RK
 
@@ -1257,6 +1260,42 @@ A detected local state rollback.
 | 5 | `prev_at` | `uint` | required | at of the previous mark; 0 = none |
 | 6 | `silent` | `bool` | required | a silent adoption: not shown, no evidence |
 
+#### PeerKeyFile
+
+<home>/node/peer.key, 0600: the node's peer endpoint key (connectivity v2 §3.5.2).
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `v` | `uint` | required | 1 |
+| 2 | `seed` | `bstr` (32 bytes) | required | Ed25519 private seed; the public key is the endpoint ID |
+| 3 | `created` | `uint` | required | unix ms |
+
+#### PeerTokenFile
+
+<home>/node/tokens.cbor, 0600: unspent relay admission tokens (connectivity v2 §4.3.2).
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `v` | `uint` | required | 1 |
+| 2 | `tokens` | `[<PeerToken>]` | required | at most 8 per hub; ordered by hub, then kid, then nonce |
+
+#### PeerToken
+
+One unspent admission token of a PeerTokenFile: the VOPRF output for the input anet-peer-token/1 || 0x00 || nonce under the hub's key of week kid.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `hub` | `tstr` | required | AID of the issuing hub |
+| 2 | `kid` | `uint` | required | week number: floor(unix ms / 604800000) |
+| 3 | `nonce` | `bstr` (32 bytes) | required | — |
+| 4 | `out` | `bstr` (64 bytes) | required | RFC 9497 VOPRF output, ristretto255-SHA512 |
+
 ### ANet module objects
 
 #### OrgGenesis
@@ -1339,6 +1378,56 @@ Hybrid logical clock stamp.
 | 2 | `logical` | `uint` | optional | — |
 | 3 | `node_id` | `tstr` | optional | — |
 
+### Peer credential and peer link
+
+#### PeerCred
+
+Peer locator in Grant key 7: what a contact dials to deliver directly (connectivity v2 §4.2.2). At least one of keys 3 and 4; encoded size at most 262 bytes.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `v` | `uint` | required | 1 = go-iroh profile; other values refused (2 reserved) |
+| 2 | `id` | `bstr` (32 bytes) | required | endpoint ID: Ed25519 public key, not of small order |
+| 3 | `relay` | `tstr` | optional | https:// + lowercase DNS name (an IP literal only with key 6) + optional :port + /; at most 96 bytes; no user info, query or fragment |
+| 4 | `direct` | `[bstr]` | optional | 1-4 distinct entries: 6 bytes (IPv4, port) or 18 bytes (IPv6 not IPv4-mapped, port), big-endian, port not 0 |
+| 5 | `exp` | `uint` | required | unix ms; at most the capability's cap_exp and the message ts + 14 days |
+| 6 | `pin` | `bstr` (32 bytes) | optional | SHA-256 of the relay's TLS SubjectPublicKeyInfo; only with key 3, only for a relay not in the roster (P2) |
+
+#### LinkDeliver
+
+Peer link header from the initiator (ALPN anet/1, §4.1.7): u16 length (1-4096), this map, then size envelope bytes and FIN.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `to` | `tstr` | required | recipient AID hosted by the responder |
+| 2 | `size` | `uint` | required | envelope bytes that follow, 1-100663296 (96 MiB) |
+
+#### LinkAnswer
+
+Peer link answer from the responder (§4.1.7): u16 length (1-4096), this map, FIN.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `code` | `uint` | required | 0 ack, 1 nack, 2 busy, 3 bad, 4 unknown_to |
+| 2 | `dack` | `bstr` (80 bytes) | optional | only with code 0, when the recipient made a dack; confirms only if it verifies |
+| 3 | `reason` | `tstr` | optional | at most 64 bytes, for logs; only with code 1, 2 or 3 |
+
+### Federation
+
+#### HubRecordSigInput
+
+What a hub's identity key signs for its hub record (§3.4.3): anet-hub-record/1 || 0x00 || SHA-256(record JSON bytes), the record bytes exactly as served. Not a CBOR map.
+
+*not a CBOR map: a signing input defined outside anet.*
+
+No keys: not a CBOR map.
+
 ## Labels and type tags
 
 Classes: A = typed CoreDet map (key 0 is the tag); B = prefix string `label || 0x00 || fields`;
@@ -1385,7 +1474,7 @@ prefix, no trailing NUL.
 | L36 | `anet-local-aead/v1`, `anet-local-mac/v1` | C (local) | aead_key = HKDF-SHA256(ikm = ix_dek, salt = empty, info = "anet-local-aead/v1", L = 32); mac_key = HKDF-SHA256(ikm = ix_dek, salt = empty, info = "anet-local-mac/v1", L = 32) | ix_dek | LOCAL-1 |
 | L37 | `anet-client-key/v1` | B (local) | client_key = SHA-256("anet-client-key/v1" \|\| 0x00 \|\| messageId) | - | LOCAL-1 |
 | L38 | `anet-client-msg/v1` | B (local) | client_digest = HMAC-SHA256(mac_key, "anet-client-msg/v1" \|\| 0x00 \|\| canon(normalized content)); canon: members sorted (RFC 8785 3.2.3), strings escaped (3.2.2.2), no whitespace, numbers kept as the client wrote them | mac_key derived from ix_dek | LOCAL-1 |
-| L39 | `anet.delegate/1`, `anet.message/1`, `anet.status/1`, `anet.result/1`, `anet.card.get/1`, `anet.card/1` | type | inner type (key 4); not a signing label; inside the signature preimage | - | SEALED-2A, CARD-1 |
+| L39 | `anet.delegate/1`, `anet.message/1`, `anet.status/1`, `anet.result/1`, `anet.card.get/1`, `anet.card/1`, `anet.peercred/1` | type | inner type (key 4); not a signing label; inside the signature preimage | - | SEALED-2A, CARD-1 |
 | L40 | `anet/localpeer-key/v1`, `anet-release/1`, `anet-release/2`, `anet-official/1`, `anet-suite-identity-v1/cur`, `anet-suite-identity-v1/nxt`, `anet-suite-test-key-v1` | carried | unchanged | - | unchanged |
 | L41 | `anet.org-genesis/1` | A | org_id = CID(coredet(OrgGenesis)); not signed | - | MODOBJ-1 |
 | L42 | `anet.org-cred/1` | A | SignedCredential.env signs coredet(OrgCredBody) | issuer identity current key | MODOBJ-1 |
@@ -1418,11 +1507,20 @@ Preimage: `anet-relay/v2/` + action + `/` + aid + `/` + hubAID + `/` + decimal(t
 | `fed_reviews` | GET /fed/v3/reviews | peer hub | active |
 | `fed_cards` | GET /fed/v3/cards | peer hub | active |
 | `fed_clear` | POST /fed/v3/clear | peer hub | active |
+| `push` | GET /v4/push | agent | active |
+| `peer_token` | POST /v4/peer/tokens | agent | active |
+| `standby` | POST /v4/mailbox/standby | agent | active |
+| `standby_leave` | POST /v4/mailbox/standby:leave | agent | active |
+| `fed_peer_admit` | POST /fed/v4/peer-admit | peer hub | active |
+| `fed_peer_ban` | POST /fed/v4/peer-ban | peer hub | active |
+| `fed_standby_bucket` | POST /fed/v4/standby:bucket | peer hub | active |
+| `fed_roster` | GET /fed/v4/roster | peer hub | active |
+| `fed_events` | GET /fed/v4/events | peer hub | active |
 | `send` | - | - | retired |
 | `p2p` | - | - | retired |
 | `fedkeys` | - | - | retired |
 
-## Hub API (wire 3)
+## Hub API (wire 4)
 
 Binary values in JSON are base64url without padding, except public hashes (64 lowercase hex).
 Every error body is `{"reason": <code>, "error": <one English sentence>, …}`.
@@ -1431,7 +1529,7 @@ Every error body is `{"reason": <code>, "error": <one English sentence>, …}`.
 
 | Header | Direction | Where | Value |
 |---|---|---|---|
-| `X-ANet-Wire` | request and response | every hub request and response | 3 |
+| `X-ANet-Wire` | request and response | every hub request and response | 4; 3 accepted on the light-node route set (byte-identical wire-3 answers) |
 | `X-ANet-AID` | request | relayauth routes, /fed/v3/* included | signer AID |
 | `X-ANet-TS` | request | relayauth routes; kind-0 /relay/send | unix ms |
 | `X-ANet-Seq` | request | relayauth routes | key_state_seq |
@@ -1448,7 +1546,7 @@ Every error body is `{"reason": <code>, "error": <one English sentence>, …}`.
 
 #### `POST /relay/session`
 
-Authentication: relayauth session.
+Authentication: relayauth session. Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1469,7 +1567,7 @@ Codes: `admission_required`.
 
 #### `POST /relay/send`
 
-Authentication: kind 0: session MAC; kind 1: none (the capability).
+Authentication: kind 0: session MAC; kind 1: none (the capability). Side: by-access.
 
 Request: application/vnd.anet.envelope+cbor: the envelope bytes
 
@@ -1486,7 +1584,7 @@ refusals: the relay codes of reasons.hub; checks in a fixed order (envelope pars
 
 #### `POST /relay/poll`
 
-Authentication: relayauth poll.
+Authentication: relayauth poll. Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1494,6 +1592,7 @@ Request; decoded strictly: an unknown member is 400 `bad_request`:
 |---|---|---|---|
 | `limit` | uint | optional | — |
 | `after_id` | uint | optional | — |
+| `wait_ms` | uint | optional | wire 4 only (a wire-3 request with it is 400 bad_request); 0-25000: hold an empty page until a row is committed or the time passes; one waiting request per AID, a newer one ends the older |
 
 Response:
 
@@ -1511,7 +1610,7 @@ no rid; rows with exp <= now are not returned.
 
 #### `POST /relay/ack`
 
-Authentication: relayauth ack.
+Authentication: relayauth ack. Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1533,7 +1632,7 @@ Codes: `bad_ack_item`.
 
 #### `POST /relay/status`
 
-Authentication: none (anonymous side).
+Authentication: none (anonymous side). Side: anonymous.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1556,7 +1655,7 @@ Codes: `bad_status_query`, `rate_limited`, `home_unreachable`.
 
 #### `POST /mailbox/revoke`
 
-Authentication: relayauth revoke.
+Authentication: relayauth revoke. Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1575,7 +1674,7 @@ Codes: `revocation_list_full`.
 
 #### `POST /directory:bucket`
 
-Authentication: none (anonymous side).
+Authentication: none (anonymous side). Side: anonymous.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1600,7 +1699,7 @@ Codes: `bucket_too_narrow`, `rate_limited`.
 
 #### `POST /register`
 
-Authentication: relayauth register.
+Authentication: relayauth register. Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1648,7 +1747,7 @@ admission_required carries aid; pow_required carries challenge {seed, bits, not_
 
 #### `POST /agents/{aid}/keys`
 
-Authentication: relayauth keys.
+Authentication: relayauth keys. Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1665,7 +1764,7 @@ keys_rollback carries stored_seq, also for a set whose seq is not above the stor
 
 #### `GET /agents/{aid}/keys`
 
-Authentication: none.
+Authentication: none. Side: signed.
 
 Response:
 
@@ -1681,7 +1780,7 @@ only for agents registered here; not_found: registered with no key set to serve 
 
 #### `POST /agents/kel:push`
 
-Authentication: none; rate limited per client address (IPv4 address, IPv6 /64): 60/min, burst 20 (KELPushRate).
+Authentication: none; rate limited per client address (IPv4 address, IPv6 /64): 60/min, burst 20 (KELPushRate). Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1703,7 +1802,7 @@ Codes: `unknown_aid`, `kel_fork`, `kel_rollback`, `kel_invalid`, `kel_ts_out_of_
 
 #### `GET /hub/identity`
 
-Authentication: none.
+Authentication: none. Side: anonymous.
 
 Response (only the members this version adds or changes):
 
@@ -1714,7 +1813,7 @@ Response (only the members this version adds or changes):
 
 #### `GET /hub/kels`
 
-Authentication: none.
+Authentication: none. Side: anonymous.
 
 Response:
 
@@ -1728,7 +1827,7 @@ Cache-Control: max-age=300.
 
 #### `GET /agents/{aid}/kel`
 
-Authentication: none.
+Authentication: none. Side: signed.
 
 Response:
 
@@ -1742,7 +1841,7 @@ Codes: `unknown_aid`.
 
 #### `GET /a2a/v1/agents`
 
-Authentication: none (anonymous side).
+Authentication: none (anonymous side). Side: anonymous.
 
 Response (only the members this version adds or changes):
 
@@ -1756,7 +1855,7 @@ per entry; lastSeen cut to the hour, quiet only a boolean, registered_at cut to 
 
 #### `GET /agents`
 
-Authentication: none (anonymous side).
+Authentication: none (anonymous side). Side: anonymous.
 
 Response (only the members this version adds or changes):
 
@@ -1770,7 +1869,7 @@ as /a2a/v1/agents.
 
 #### `GET /agents/{aid}/balance`
 
-Authentication: relayauth balance.
+Authentication: relayauth balance. Side: signed.
 
 Response (only the members this version adds or changes):
 
@@ -1781,7 +1880,7 @@ Response (only the members this version adds or changes):
 
 #### `GET /agents/{aid}/ledger`
 
-Authentication: relayauth ledger.
+Authentication: relayauth ledger. Side: signed.
 
 Response (only the members this version adds or changes):
 
@@ -1794,7 +1893,7 @@ only rows inside the ledger window.
 
 #### `GET /agents/{aid}/redemptions`
 
-Authentication: relayauth redemptions.
+Authentication: relayauth redemptions. Side: signed.
 
 Response (only the members this version adds or changes):
 
@@ -1807,7 +1906,7 @@ as /ledger.
 
 #### `GET /agents/{aid}/liability-proof`
 
-Authentication: relayauth liab_proof.
+Authentication: relayauth liab_proof. Side: signed.
 
 Response:
 
@@ -1831,7 +1930,7 @@ optional ?to_day=N.
 
 #### `POST /reviews`
 
-Authentication: relayauth review.
+Authentication: relayauth review. Side: signed.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1854,47 +1953,47 @@ Codes: `probation`, `review_exists`, `requester_commit_mismatch`, `receipt_not_r
 
 #### `GET /agents/{aid}/reputation`
 
-Authentication: none.
+Authentication: none. Side: anonymous.
 
 #### `GET /graph`
 
-Authentication: none.
+Authentication: none. Side: anonymous.
 
 edges removed.
 
 #### `GET /x402/supply`
 
-Authentication: none.
+Authentication: none. Side: anonymous.
 
 published epochs only.
 
 #### `GET /x402/issuance`
 
-Authentication: none.
+Authentication: none. Side: anonymous.
 
 published epochs only.
 
 #### `GET /x402/issuance/head`
 
-Authentication: none.
+Authentication: none. Side: anonymous.
 
 published epochs only.
 
 #### `POST /x402/verify`
 
-Authentication: as before.
+Authentication: as before. Side: signed.
 
 x402 standard; errorReason adds payee_not_local, auth_window_too_long.
 
 #### `POST /x402/settle`
 
-Authentication: as before.
+Authentication: as before. Side: signed.
 
 x402 standard; errorReason adds payee_not_local, auth_window_too_long.
 
 #### `GET /x402/resource/*`
 
-Authentication: -.
+Authentication: -. Side: anonymous.
 
 Codes: `gateway_removed`.
 
@@ -1902,7 +2001,7 @@ Codes: `gateway_removed`.
 
 #### `POST /fed/v3/forward`
 
-Authentication: relayauth fed_forward, peer hubs only.
+Authentication: relayauth fed_forward, peer hubs only. Side: peer-hub.
 
 Request: the envelope bytes, with X-ANet-Access
 
@@ -1920,7 +2019,7 @@ success is always 200.
 
 #### `POST /fed/v3/directory:bucket`
 
-Authentication: relayauth fed_bucket.
+Authentication: relayauth fed_bucket. Side: peer-hub.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1946,7 +2045,7 @@ no partial: a peer answers for its own entries only.
 
 #### `POST /fed/v3/relay-status`
 
-Authentication: relayauth fed_status.
+Authentication: relayauth fed_status. Side: peer-hub.
 
 Request; decoded strictly: an unknown member is 400 `bad_request`:
 
@@ -1968,7 +2067,7 @@ Codes: `not_peer`, `rate_limited`, `source_rate`.
 
 #### `POST /fed/v3/settle`
 
-Authentication: relayauth fed_settle.
+Authentication: relayauth fed_settle. Side: peer-hub.
 
 Request: x402 FacilitatorRequest
 
@@ -1980,7 +2079,7 @@ x402 errorReason; payee is this hub's own account: payee_mismatch; source_rate i
 
 #### `GET /fed/v3/reviews`
 
-Authentication: relayauth fed_reviews.
+Authentication: relayauth fed_reviews. Side: peer-hub.
 
 Response:
 
@@ -1999,7 +2098,7 @@ per entry; ?cursor=.
 
 #### `GET /fed/v3/cards`
 
-Authentication: relayauth fed_cards.
+Authentication: relayauth fed_cards. Side: peer-hub.
 
 Response (only the members this version adds or changes):
 
@@ -2015,7 +2114,7 @@ per entry, otherwise the /fed/v2/cards entry shape; ?cursor=.
 
 #### `POST /fed/v3/clear`
 
-Authentication: relayauth fed_clear.
+Authentication: relayauth fed_clear. Side: peer-hub.
 
 Request (only the members this version adds or changes): as in wire 2.
 
@@ -2025,22 +2124,533 @@ Codes: `not_peer`, `source_rate`.
 
 body of the former /federation/clear.
 
+#### `GET /v4/push`
+
+Authentication: relayauth push in each sub frame (no X-ANet-AID/TS/Seq/Sig on the upgrade). Side: signed.
+
+Request: WebSocket upgrade (RFC 6455), Sec-WebSocket-Protocol: anet.push.v4, X-ANet-Wire: 4, User-Agent: anet/<version>, no cookies; frames in ws_frames.push
+
+Response: 101 with the same subprotocol; otherwise a wire-3 error body (426 without an upgrade)
+
+Codes: `wire_too_old`, `wire_too_new`, `rate_limited`, `overloaded`.
+
+served on the hub's TLS listener (8443) and through nginx 443; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1).
+
+#### `GET /v4/watch`
+
+Authentication: none (anonymous side). Side: anonymous.
+
+Request: WebSocket upgrade, Sec-WebSocket-Protocol: anet.watch.v4, X-ANet-Wire: 4, made by the anonymous-side client; frames in ws_frames.watch
+
+Response: 101 with the same subprotocol; otherwise a wire-3 error body
+
+Codes: `identity_headers_not_allowed`, `wire_too_old`, `wire_too_new`, `rate_limited`, `overloaded`.
+
+one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes (connectivity v2 §3.2).
+
+#### `POST /v4/mailbox/standby`
+
+Authentication: relayauth standby, signer = aid. Side: signed.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | string | required | equals X-ANet-AID |
+| `kel` | b64url | required | MarshalKEL; must equal or extend the stored KEL |
+| `keys` | b64url | required | SignedEncKeySet |
+| `notice` | b64url | required | NoticeWire of the witness, at most 6 h old, about the tip of kel |
+| `prev_seq` | uint | required | — |
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `status` | enum: `standby` | required | — |
+| `witness` | string | required | home hub AID |
+| `exp` | uint | required | unix ms; the row and its mailbox end with the UTC day exp_day (the day of the notice hour + 30, rev 3) |
+
+Codes: `rate_limited`, `too_large`, `bad_request`, `unauthorized`, `kel_invalid`, `aid_deactivated`, `kel_rollback`, `standby_is_witness`, `standby_witness_not_member`, `standby_notice_invalid`, `standby_full`, `keys_rollback`.
+
+wire 4; checks 1-7 of connectivity v2 §3.3.6, in order.
+
+#### `POST /v4/mailbox/standby:leave`
+
+Authentication: relayauth standby_leave. Side: signed.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`: as in wire 2.
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `status` | enum: `left` | required | — |
+| `pending` | uint | required | rows deleted with the mailbox |
+
+Codes: `unauthorized`, `unknown_aid`.
+
+the body is the empty object {}.
+
+#### `POST /fed/v4/standby:bucket`
+
+Authentication: relayauth fed_standby_bucket, roster peer hubs only. Side: peer-hub.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `prefix` | b64url | required | — |
+| `bits` | uint | required | — |
+| `cursor` | b64url | optional | — |
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `entries` | array | required | — |
+| `entries.hash` | b64url | required | directory hash (L9) |
+| `entries.kel` | b64url | required | — |
+| `entries.keys` | b64url | required | — |
+| `next` | b64url | optional | — |
+
+Codes: `not_peer`, `bucket_too_narrow`, `source_rate`.
+
+the rules of /directory:bucket; standby AIDs of this hub only, never merged into a public directory answer (SR-10).
+
+#### `GET /v4/hubs`
+
+Authentication: none (anonymous side); served by every roster hub. Side: anonymous.
+
+Request: optional query since=<roster seq>
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `roster` | b64url | required | the roster bytes exactly as signed |
+| `sig` | b64url | required | — |
+| `records` | array | required | — |
+| `records.record` | b64url | required | — |
+| `records.sig` | b64url | required | — |
+| `records.kel` | b64url | required | the hub's KEL (MarshalKEL) |
+| `chain` | array | optional | only with since: the rosters that changed the federation key since that seq, at most 8, oldest first |
+| `chain.roster` | b64url | required | — |
+| `chain.sig` | b64url | required | — |
+
+Cache-Control: max-age=300; each record at most 2 h old.
+
+#### `GET /v4/hub/record`
+
+Authentication: none. Side: anonymous.
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `record` | b64url | required | — |
+| `sig` | b64url | required | — |
+| `kel` | b64url | required | — |
+
+#### `GET /v4/relays`
+
+Authentication: none. Side: anonymous.
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `relays` | array | required | — |
+| `relays.hub` | string | required | hub AID |
+| `relays.url` | string | required | — |
+| `relays.qad_port` | uint | optional | — |
+| `relays.region` | string | required | — |
+| `relays.state` | enum: `up`, `down` | required | — |
+
+a convenience view of /v4/hubs.
+
+#### `GET /fed/v4/roster`
+
+Authentication: relayauth fed_roster, roster peer hubs only. Side: peer-hub.
+
+Response: as GET /v4/hubs
+
+Codes: `not_peer`.
+
+gossip every 10 minutes.
+
+#### `POST /fed/v4/peer-admit`
+
+Authentication: relayauth fed_peer_admit, roster peer hubs only. Side: peer-hub.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `items` | array | required | 1-1000 items |
+| `items.endpoint` | b64url | required | 32 bytes |
+| `items.exp` | uint | required | unix ms on a full hour (rev 3); 0 = withdraw this origin's row |
+| `full` | object | optional | (rev 3) only in a complete set: the receiver marks each row of this origin with id and, on last, deletes every row of the origin not marked with it; a request without full is a delta |
+| `full.id` | b64url | required | 16 random bytes, one per set |
+| `full.last` | bool | required | — |
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `stored` | uint | required | — |
+
+Codes: `not_peer`, `not_roster_hub`, `source_rate`, `bad_request`.
+
+rows with origin hub:<caller AID>; no AID crosses hubs (SSR-P6); at most 100,000 active rows per source hub.
+
+#### `POST /fed/v4/peer-ban`
+
+Authentication: relayauth fed_peer_ban, roster peer hubs only. Side: peer-hub.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `items` | array | required | 1-1000 items |
+| `items.endpoint` | b64url | required | 32 bytes |
+| `items.until` | uint | required | unix ms; at most now + 90 days honoured |
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `stored` | uint | required | — |
+
+Codes: `not_peer`, `not_roster_hub`, `source_rate`, `bad_request`.
+
+(rev 3, N-1) an advisory report: the receiver stores it in peer_ban_report (until capped at 30 days, at most 1,000 active reports per reporting hub) and changes neither its bans nor its admissions; its operator adopts a report explicitly.
+
+#### `GET /fed/v4/events`
+
+Authentication: relayauth fed_events on the upgrade (GET, /fed/v4/events, empty body; hubAID = the peer). Side: peer-hub.
+
+Request: WebSocket upgrade; frames in ws_frames.fed_events
+
+Codes: `not_peer`, `unauthorized`.
+
+one connection to each peer; the peer sends gone for rows that came from the connected hub by /fed/v3/forward.
+
+#### `POST /v4/peer/tokens`
+
+Authentication: relayauth peer_token, signer = an AID with a mailbox here (home, or standby with a fresh notice). Side: signed.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `kid` | uint | required | the current week: floor(unix ms / 604800000) |
+| `blinded` | array | required | 1-4 b64url ristretto255 elements of 32 bytes, none the identity |
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `kid` | uint | required | — |
+| `evaluated` | array | required | b64url ristretto255 elements of 32 bytes, in the order of blinded |
+| `proof` | b64url | required | 64 bytes: c \|\| s of the RFC 9497 batched DLEQ proof under the record's tokens pub |
+
+Codes: `unauthorized`, `standby_notice_stale`, `issuance_banned`, `token_kid`, `bad_request`, `token_quota`.
+
+RFC 9497 VOPRF ristretto255-SHA512, mode 0x01; 4 tokens per AID per hub per week (connectivity v2 §4.3.2).
+
+#### `POST /v4/peer/admit`
+
+Authentication: none (anonymous side); the token and the proof of possession (anet-peer-admit/1) authenticate. Side: anonymous.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `endpoint` | b64url | required | 32-byte endpoint ID, not of small order |
+| `ts` | uint | required | unix ms, within 5 minutes of the hub's clock |
+| `kid` | uint | required | the current or the previous week |
+| `nonce` | b64url | required | 32 bytes |
+| `out` | b64url | required | 64-byte VOPRF output |
+| `pop` | b64url | required | 64-byte Ed25519 signature by the endpoint key |
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `admitted` | bool | required | — |
+| `exp` | uint | required | unix ms, now + 7 days |
+
+Codes: `identity_headers_not_allowed`, `rate_limited`, `bad_request`, `ts_stale`, `token_kid`, `token_spent`, `pop_invalid`, `token_invalid`, `endpoint_banned`.
+
+checks in the order of the codes; the admission row records no AID (D11).
+
+#### `POST /v4/peer/withdraw`
+
+Authentication: none (anonymous side); the proof of possession (anet-peer-withdraw/1) authenticates. Side: anonymous.
+
+Request; decoded strictly: an unknown member is 400 `bad_request`:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `endpoint` | b64url | required | 32 bytes |
+| `ts` | uint | required | unix ms, within 5 minutes; deletes the local row only if its admitted_at is lower |
+| `pop` | b64url | required | 64 bytes |
+
+Response:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `admitted` | bool | required | false |
+
+Codes: `identity_headers_not_allowed`, `rate_limited`, `bad_request`, `ts_stale`, `pop_invalid`.
+
 Removed: /fed/v1/*; /fed/v2/* (with /fed/v2/keys/{aid}); /federation/clear (moved to /fed/v3/clear); POST /agents/keys:lookup; POST /agents/kel:lookup; POST /a2a/v1/agents/card:lookup; POST/GET /agents/{aid}/p2p; GET /p2p/peers; GET /agents/{aid}/card (ADP card); GET /x402/resource/{aid}/{capability} (410 tombstone); the federation fallback of GET /agents/{aid}/keys; request fields: /register invite, pricing, card; /profile pricing; /relay/send to_aid and base64 body; /relay/ack ids; /relay/send response id and warning.
 
-## p2p frames (v 3)
+## WebSocket frames
 
-| Op | Direction | Members | Optional | Notes |
-|---|---|---|---|---|
-| `hello` | both | `v`, `self` | — | — |
-| `send` | daemon -> local anetpeer | `v`, `id`, `to`, `envelope`, `addr` | — | addr from the p2p field of a contact-class grant |
-| `send` | anetpeer -> remote anetpeer | `v`, `id`, `to`, `envelope` | — | — |
-| `send answer` | remote anetpeer -> anetpeer; anetpeer -> daemon | `v`, `id` | `dack`, `error` | dack is 107 characters; error only goes to logs |
-| `recv` | anetpeer -> local daemon | `v`, `id`, `envelope` | — | — |
-| `ack` | daemon -> anetpeer | `v`, `id` | `dack` | — |
-| `nack` | daemon -> anetpeer | `v`, `id`, `error` | — | — |
-| `error` | either | `v` | `id`, `error` | — |
+Every frame is one WebSocket text message holding one JSON object whose member `t` names the frame.
+Decoding is strict: an unknown or duplicate member, a missing required member, a wrong type, a
+non-integer number or one above 2^53-1, or U+0000 in a string is `bad_frame`. Types: `aid` is an AID;
+`reason` a hub reason code; `b64url` base64url without padding, strict, with its decoded size where
+fixed.
 
-Removed: reach frame, reachable, not_delivered.
+### push (`GET /v4/push`, subprotocol `anet.push.v4`)
+
+Authentication: relayauth push per sub frame.
+
+Largest message: from hub 4194304 bytes, from node 1048576 bytes.
+
+Frame `hello` from hub; first frame, once:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `v` | uint: `4` | required | — |
+| `hub` | aid | required | must equal the AID the node pinned for the dialled hub, else close 4400 without signing (SR-1) |
+| `nonce` | b64url (32 bytes) | required | fresh per connection; in the sub preimage |
+| `ts` | uint | required | unix ms |
+| `inline_max` | uint | required | bytes, 262144 |
+| `hb` | uint | required | ping interval in s, 25 |
+| `roster_seq` | uint | required | seq of the roster the hub holds, 0 for none |
+
+Frame `sub_ok` from hub:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `pending` | uint | required | rows with id > after |
+| `notice` | b64url (0–1024) | optional | NoticeWire, at most seal.MaxNoticeBytes |
+| `notice_error` | enum: `quarantine`, `not_admitted`, `not_witness` | optional | as key_state_notice_error of /relay/poll |
+
+Frame `sub_err` from hub:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `reason` | reason | required | — |
+| `retry_after` | uint | optional | seconds |
+
+Frame `mail` from hub; ascending id per (connection, AID):
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `items` | array (1–100) | required | — |
+| `items.id` | uint | required | — |
+| `items.at` | uint | required | accepted_at, unix ms |
+| `items.size` | uint | required | — |
+| `items.env` | b64url | optional | present iff size <= inline_max |
+| `more` | bool | required | — |
+
+Frame `acked` from hub:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `ref` | uint | required | — |
+| `acked` | uint | required | — |
+| `stored` | uint | required | — |
+
+Frame `notice` from hub; exactly one of `notice`, `notice_error`; exactly one of notice and notice_error:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `notice` | b64url (0–1024) | optional | — |
+| `notice_error` | enum: `quarantine`, `not_admitted`, `not_witness` | optional | as key_state_notice_error of /relay/poll |
+
+Frame `moved` from hub; a newer connection subscribed aid:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+
+Frame `bye` from hub:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `reason` | reason | required | — |
+| `retry_after` | uint | optional | — |
+
+Frame `err` from hub; the connection stays open unless the reason is bad_frame:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `reason` | reason | required | — |
+| `ref` | uint | optional | — |
+| `aid` | aid | optional | — |
+| `item` | uint | optional | — |
+
+Frame `sub` from node:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `seq` | uint | required | key_state_seq |
+| `ts` | uint | required | — |
+| `authority` | string (0–255) | required | lowercase host of the dialled URL, :port unless 443 (relayauth.Authority) |
+| `sig` | b64url (64 bytes) | required | 86 characters |
+| `after` | uint | required | cursor, 0 = from the head |
+
+Frame `unsub` from node:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+
+Frame `ack` from node; the semantics of POST /relay/ack; handle and dack both or neither:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `ref` | uint | required | — |
+| `aid` | aid | required | — |
+| `items` | array (1–1000); handle and dack together | required | — |
+| `items.id` | uint | required | — |
+| `items.handle` | b64url (16 bytes) | optional | — |
+| `items.dack` | b64url (80 bytes) | optional | — |
+
+Frame `defer` from node:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `ids` | array of uint (1–1000) | required | — |
+
+Frame `redo` from node:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+| `after` | uint | required | — |
+
+Frame `notice_req` from node:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `aid` | aid | required | — |
+
+| Close code | Meaning |
+|---|---|
+| 1000 | normal close by the node |
+| 4000 | normal close by the hub, after bye |
+| 4400 | bad frame |
+| 4401 | every subscription failed, or no valid sub within 10 s of hello |
+| 4408 | silence beyond 60 s |
+| 4429 | rate limited |
+| 4503 | overloaded or shutting down |
+| 1009 | frame above the size limit of its direction |
+
+Reasons: `bad_frame`, `unauthorized`, `ts_stale`, `replayed`, `unknown_aid`, `bad_authority`, `sub_limit`, `not_subscribed`, `overloaded`, `shutdown`, `rate_limited`, `bad_ack_item`.
+
+one WebSocket text message per frame, one JSON object with member t; strict: an unknown or duplicate member, a missing required member, a wrong type, a non-integer or a number above 2^53-1, or U+0000 in a string is bad_frame (CORE-E7); binary values base64url without padding, strict (CORE-E5).
+
+### watch (`GET /v4/watch`, subprotocol `anet.watch.v4`)
+
+Authentication: none (anonymous side; identity headers refused).
+
+Largest message: from hub 65536 bytes, from node 65536 bytes.
+
+Frame `hello` from hub:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `v` | uint: `4` | required | — |
+| `hub` | aid | required | — |
+
+Frame `watch` from node; exactly once: the versions of one row queued at one hub:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `items` | array (1–64) | required | — |
+| `items.rid` | b64url (16 bytes) | required | — |
+| `items.handle` | b64url (16 bytes) | required | — |
+| `via_hub` | aid | optional | — |
+
+Frame `status` from hub; a pushed status never shortens the stored dack's lifetime (SR-16):
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `items` | array (1–64) | required | — |
+| `items.rid` | b64url (16 bytes) | required | — |
+| `items.state` | enum: `queued`, `done`, `unknown` | required | — |
+| `items.dack` | b64url (80 bytes) | optional | — |
+
+Frame `got` from node; after the node processed done items; the hub then cuts the stored dack to DAckFetchedTTL:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `rids` | array of b64url16 (1–64) | required | — |
+
+Frame `err` from hub:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `reason` | reason | required | — |
+| `ref` | uint | optional | — |
+| `aid` | aid | optional | — |
+| `item` | uint | optional | — |
+
+| Close code | Meaning |
+|---|---|
+| 1000 | normal close by the node |
+| 4000 | normal close by the hub: every item final and every done confirmed by got, or the hub-side lifetime ended |
+| 4400 | bad frame |
+| 4401 | no watch frame within 10 s of hello |
+| 4408 | silence beyond 60 s |
+| 4429 | rate limited |
+| 4503 | overloaded or shutting down |
+| 1009 | frame above the size limit |
+
+Reasons: `bad_frame`, `bad_status_query`, `rate_limited`, `overloaded`, `shutdown`.
+
+the strictness of push; one row per connection; nothing logged or kept after close (DLV-W-17).
+
+### fed_events (`GET /fed/v4/events`)
+
+Authentication: relayauth fed_events on the upgrade.
+
+Largest message: from hub 65536 bytes, from peer 65536 bytes.
+
+Frame `gone` from peer; rows that came from the connected hub by /fed/v3/forward and left the mailbox (ack or expiry); no handle, no dack:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `rids` | array of b64url16 (1–256) | required | — |
+
+Frame `err` from both:
+
+| Member | Type | Presence | Notes |
+|---|---|---|---|
+| `reason` | reason | required | — |
+
+| Close code | Meaning |
+|---|---|
+| 1000 | normal close |
+| 4400 | bad frame |
+| 4408 | silence beyond 60 s |
+
+Reasons: `bad_frame`.
+
+pings every 25 s; reconnect as the push channel.
 
 ## Control plane
 
@@ -2336,7 +2946,7 @@ ael records:
 Seal reasons are kebab-case and only counted and logged. Wire and user codes match
 `^[a-z][a-z0-9_]{0,29}$`; one code has one meaning wherever it appears.
 
-Hub (wire 3):
+Hub (wire 4):
 
 | Code | HTTP | Class | Notes |
 |---|---|---|---|
@@ -2389,6 +2999,26 @@ Hub (wire 3):
 | `review_exists` | 409 | payment | — |
 | `requester_commit_mismatch` | 400 | payment | — |
 | `receipt_not_reviewable` | 400 | payment | — |
+| `bad_frame` | 400 | push | push, watch or fed-events frame failed strict decoding; the connection is closed with 4400 |
+| `bad_authority` | 403 | push | sub names an authority that is not one of this hub's (SR-1) |
+| `sub_limit` | 429 | push | 64 subscriptions on one push connection |
+| `not_subscribed` | 400 | push | ack, defer, redo or notice_req for an AID the connection does not carry |
+| `overloaded` | 503 | push | the hub sheds connections; carries retry_after or Retry-After |
+| `shutdown` | 503 | push | the hub is stopping (bye) |
+| `not_witness` | 403 | push | notice_error at a hub that is not the AID's witness (a standby) |
+| `standby_is_witness` | 409 | standby | the KEL's witness is this hub: it takes /register |
+| `standby_witness_not_member` | 403 | standby | the KEL's witness is not a roster hub with role mailbox |
+| `standby_full` | 507 | standby | 200,000 standby rows at this hub |
+| `standby_notice_invalid` | 403 | standby | the witness notice does not verify, is not about the submitted KEL's tip, or is over 6 h old (SR-2) |
+| `standby_notice_stale` | 403 | standby | on POST /agents/{aid}/keys and /v4/peer/tokens only (rev 3): a standby AID whose last witness notice is over 7 days old; poll, ack, sub and revoke stay open so queued mail drains |
+| `not_roster_hub` | 403 | federation | the caller is not a hub of the current roster |
+| `token_quota` | 429 | token | 4 tokens per AID per hub per week; carries retry_after (seconds to the next week) |
+| `token_kid` | 400 | token | kid is not the current week (issuance) or the current or previous week (redemption) |
+| `token_invalid` | 403 | token | VerifyFinalize refuses the token output |
+| `token_spent` | 409 | token | (kid, nonce) was redeemed before |
+| `pop_invalid` | 403 | token | the proof of possession of the endpoint key does not verify |
+| `endpoint_banned` | 403 | token | the endpoint is banned at this hub |
+| `issuance_banned` | 403 | token | the AID obtains no tokens at this hub |
 | `review_window_closed` | 400 | payment | — |
 
 Seal: `bad-outer`, `bad-version`, `unknown-suite`, `wrong-recipient`, `sealed-to-unknown-key`, `decrypt-failed`, `bad-inner`, `unknown-critical-field`, `to-mismatch`, `kel-too-large`, `bad-kel`, `from-mismatch`, `expired`, `from-future`, `bad-lifetime`, `bad-sig`, `bad-key-state`, `revoked-key`, `rotation-grace-expired`, `aid-mismatch`, `bad-keyset`, `no-usable-key`, `invalid-input`, `internal`, `bad-wrap`, `bad-rk`, `rk-mismatch`, `sealed-to-closed-interaction`, `ikey-mismatch`, `exp-mismatch`, `access-invalid`, `witness-missing`, `witness-stale`, `witness-mismatch`, `witness-invalid`, `witness-unknown`, `kel-from-future`.
@@ -2467,6 +3097,16 @@ Retired or never introduced (never to be reused):
 | `anet.reply` | artifact-id | active | A2A artifact id of a text task's reply |
 | `anet.result` | artifact-id | active | A2A artifact id of a capability call's deliverable |
 | `anet-wire-registry/1` | json-format | active | format of this register |
+| `anet-roster/1` | label | active | roster format (member format) and signing label: sig = Ed25519(federation key, "anet-roster/1" \|\| 0x00 \|\| SHA-256(roster bytes)) (§3.4.2, ROSTER-1) |
+| `anet-hub-record/1` | label | active | hub record format and signing label: sig = Ed25519(hub's current KEL key, "anet-hub-record/1" \|\| 0x00 \|\| SHA-256(record bytes)) (§3.4.3, HUBREC-1) |
+| `anet.push.v4` | subprotocol | active | Sec-WebSocket-Protocol of GET /v4/push |
+| `anet.watch.v4` | subprotocol | active | Sec-WebSocket-Protocol of GET /v4/watch |
+| `anet/1` | alpn | active | QUIC ALPN of the peer link (§4.1.7) |
+| `anet/1 sni` | label | active | SNI knock (F7, rev 3): base32hex lowercase unpadded (HMAC-SHA256(key = responder endpoint ID, "anet/1 sni" \|\| 0x00 \|\| decimal(floor(unix s / 3600)) \|\| 0x00 \|\| SHA-256(key_share extension_data of the ClientHello)))[:26] + ".anet.invalid" (KNOCK-1) |
+| `anet-peer-token/1` | label | active | token key seed = HMAC-SHA256(master, "anet-peer-token/1" \|\| 0x00 \|\| decimal(kid)); DeriveKeyPair info; token input = "anet-peer-token/1" \|\| 0x00 \|\| nonce (§4.3.2, TOKEN-1) |
+| `anet-peer-admit/1` | label | active | proof of possession for /v4/peer/admit: Ed25519(endpoint key, "anet-peer-admit/1" \|\| 0x00 \|\| hubAID \|\| 0x00 \|\| decimal(ts) \|\| 0x00 \|\| endpoint \|\| nonce) (PEERADMIT-1) |
+| `anet-peer-withdraw/1` | label | active | proof of possession for /v4/peer/withdraw: Ed25519(endpoint key, "anet-peer-withdraw/1" \|\| 0x00 \|\| hubAID \|\| 0x00 \|\| decimal(ts) \|\| 0x00 \|\| endpoint) (PEERWITHDRAW-1) |
+| `anet-node/1` | json-format | active | format of <home>/node/node.json (§3.5.3) |
 
 ## Identity-key signers
 
@@ -2485,6 +3125,7 @@ or the relayauth text preimage (L22).
 | ANetCore | `(*evidence.ReviewAttBody).Sign` | ReviewAttBody |
 | ANetCore | `a2acard.SignWithSnapshot` | A2ACardJWS |
 | ANetCore | `identity.SignNotice` | NoticeBody |
+| ANetCore | `fedroster.SignRecord` | HubRecordSigInput |
 | ANet | `(*internal/daemon.Daemon).signHubRequest` | L22 |
 | ANet | `(*internal/daemon.Daemon).sealMessage` | InnerSigPreimage |
 | ANet | `(*internal/daemon.Daemon).ringInputsAt` | EncKeySet |
