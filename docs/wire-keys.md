@@ -3107,6 +3107,8 @@ Retired or never introduced (never to be reused):
 | `anet-peer-admit/1` | label | active | proof of possession for /v4/peer/admit: Ed25519(endpoint key, "anet-peer-admit/1" \|\| 0x00 \|\| hubAID \|\| 0x00 \|\| decimal(ts) \|\| 0x00 \|\| endpoint \|\| nonce) (PEERADMIT-1) |
 | `anet-peer-withdraw/1` | label | active | proof of possession for /v4/peer/withdraw: Ed25519(endpoint key, "anet-peer-withdraw/1" \|\| 0x00 \|\| hubAID \|\| 0x00 \|\| decimal(ts) \|\| 0x00 \|\| endpoint) (PEERWITHDRAW-1) |
 | `anet-node/1` | json-format | active | format of <home>/node/node.json (§3.5.3) |
+| `anet-node` | name | active | service name of the node of the account's ~/.anet: systemd user unit anet-node.service, launchd label org.anet0.anet-node, scheduled task \ANet\anet-node; a standalone node installs no service (§3.5.1, rev 5) |
+| `anet-node-` | name | active | service name prefix of the node of any other home: anet-node-<h>, where <h> is the lowercase hex of the first 8 bytes (16 hex digits) of SHA-256 over the bytes of the resolved home path (made absolute, cleaned, symbolic links evaluated; for a home that does not exist yet, its parent evaluated and the last element joined); the name is anet-node exactly when that path equals the resolved <account home>/.anet; systemd user unit anet-node-<h>.service, launchd label org.anet0.anet-node-<h>, scheduled task \ANet\anet-node-<h> (§3.5.1, rev 5) |
 
 ## Identity-key signers
 
