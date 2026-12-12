@@ -22,6 +22,10 @@ decision (registered in K-docs):
 - `filippo.io/edwards25519` — Ed25519 arithmetic
 - `golang.org/x/crypto` — blake2b, curve25519, nacl/box
 - `golang.org/x/text` — Unicode normalization (agent-uri canonical form)
+- `github.com/cloudflare/circl` v1.6.5 (with `github.com/bwesterb/go-ristretto`
+  v1.2.4) — RFC 9497 VOPRF over ristretto255 for the relay admission tokens of
+  package `peertoken` (connectivity v2 §4.3.2); pinned and reviewed in
+  [circl-review.md](circl-review.md)
 
 ## Import direction
 
