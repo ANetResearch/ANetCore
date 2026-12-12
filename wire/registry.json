@@ -1445,6 +1445,58 @@
       ]
     },
     {
+      "name": "PeerPathFile",
+      "group": "local",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "<home>/node/paths.cbor, 0600: the node's direct-path cache (connectivity v2 §4.4.2 step 5): per remote endpoint, the last selected direct address, when it was selected and its RTT. Written on path events; never leaves the node; holds no AID. A damaged file is treated as an empty cache.",
+      "keys": [
+        {"n": 1, "name": "v", "type": "uint", "req": "must", "status": "active", "note": "1"},
+        {"n": 2, "name": "paths", "type": "[<PeerPath>]", "req": "must", "status": "active", "note": "at most 1,000 entries, in strictly increasing bytewise order of endpoint (one entry per endpoint); entries older than 24 h are dropped when the file is written and ignored when it is read; may be empty"}
+      ]
+    },
+    {
+      "name": "PeerPath",
+      "group": "local",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "One entry of a PeerPathFile. A dial adds addr to the relay-first dial only when at is within the last 10 minutes and the address still passes the address rules of connectivity v2 §4.1.5.",
+      "keys": [
+        {"n": 1, "name": "endpoint", "type": "bstr", "size": 32, "req": "must", "status": "active", "note": "endpoint ID of the remote node"},
+        {"n": 2, "name": "addr", "type": "bstr", "req": "must", "status": "active", "note": "the selected direct address, encoded as an entry of PeerCred key 4: 6 bytes (IPv4, port) or 18 bytes (IPv6 not IPv4-mapped, port), big-endian, port not 0"},
+        {"n": 3, "name": "at", "type": "uint", "req": "must", "status": "active", "note": "unix ms at which the direct path was selected"},
+        {"n": 4, "name": "rtt_ms", "type": "uint", "req": "may", "status": "active", "note": "round-trip time of the path in milliseconds; always written"}
+      ]
+    },
+    {
+      "name": "PeerAdmitFile",
+      "group": "local",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "<home>/node/admit.cbor, 0600: the node's relay admission state per relay hub (connectivity v2 §4.3.2), from which the token client plans re-admission. Never leaves the node. A damaged file is treated as holding no admission.",
+      "keys": [
+        {"n": 1, "name": "v", "type": "uint", "req": "must", "status": "active", "note": "1"},
+        {"n": 2, "name": "admissions", "type": "[<PeerAdmission>]", "req": "must", "status": "active", "note": "at most one entry per hub, in strictly increasing bytewise order of hub; may be empty"}
+      ]
+    },
+    {
+      "name": "PeerAdmission",
+      "group": "local",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "One hub's admission of the node's endpoint (an entry of PeerAdmitFile), as the last successful POST /v4/peer/admit established it.",
+      "keys": [
+        {"n": 1, "name": "hub", "type": "tstr", "req": "must", "status": "active", "note": "AID of the relay hub that admitted the endpoint"},
+        {"n": 2, "name": "endpoint", "type": "bstr", "size": 32, "req": "must", "status": "active", "note": "the admitted endpoint ID (the node's peer key at the time of the admission)"},
+        {"n": 3, "name": "exp", "type": "uint", "req": "must", "status": "active", "note": "unix ms, as the hub answered (a full hour)"},
+        {"n": 4, "name": "ts", "type": "uint", "req": "must", "status": "active", "note": "unix ms: the ts of the admission request"}
+      ]
+    },
+    {
       "name": "HubRecordSigInput",
       "group": "federation",
       "class": "D",

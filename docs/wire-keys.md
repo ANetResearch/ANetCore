@@ -1296,6 +1296,54 @@ One unspent admission token of a PeerTokenFile: the VOPRF output for the input a
 | 3 | `nonce` | `bstr` (32 bytes) | required | — |
 | 4 | `out` | `bstr` (64 bytes) | required | RFC 9497 VOPRF output, ristretto255-SHA512 |
 
+#### PeerPathFile
+
+<home>/node/paths.cbor, 0600: the node's direct-path cache (connectivity v2 §4.4.2 step 5): per remote endpoint, the last selected direct address, when it was selected and its RTT. Written on path events; never leaves the node; holds no AID. A damaged file is treated as an empty cache.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `v` | `uint` | required | 1 |
+| 2 | `paths` | `[<PeerPath>]` | required | at most 1,000 entries, in strictly increasing bytewise order of endpoint (one entry per endpoint); entries older than 24 h are dropped when the file is written and ignored when it is read; may be empty |
+
+#### PeerPath
+
+One entry of a PeerPathFile. A dial adds addr to the relay-first dial only when at is within the last 10 minutes and the address still passes the address rules of connectivity v2 §4.1.5.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `endpoint` | `bstr` (32 bytes) | required | endpoint ID of the remote node |
+| 2 | `addr` | `bstr` | required | the selected direct address, encoded as an entry of PeerCred key 4: 6 bytes (IPv4, port) or 18 bytes (IPv6 not IPv4-mapped, port), big-endian, port not 0 |
+| 3 | `at` | `uint` | required | unix ms at which the direct path was selected |
+| 4 | `rtt_ms` | `uint` | optional | round-trip time of the path in milliseconds; always written |
+
+#### PeerAdmitFile
+
+<home>/node/admit.cbor, 0600: the node's relay admission state per relay hub (connectivity v2 §4.3.2), from which the token client plans re-admission. Never leaves the node. A damaged file is treated as holding no admission.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `v` | `uint` | required | 1 |
+| 2 | `admissions` | `[<PeerAdmission>]` | required | at most one entry per hub, in strictly increasing bytewise order of hub; may be empty |
+
+#### PeerAdmission
+
+One hub's admission of the node's endpoint (an entry of PeerAdmitFile), as the last successful POST /v4/peer/admit established it.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `hub` | `tstr` | required | AID of the relay hub that admitted the endpoint |
+| 2 | `endpoint` | `bstr` (32 bytes) | required | the admitted endpoint ID (the node's peer key at the time of the admission) |
+| 3 | `exp` | `uint` | required | unix ms, as the hub answered (a full hour) |
+| 4 | `ts` | `uint` | required | unix ms: the ts of the admission request |
+
 ### ANet module objects
 
 #### OrgGenesis

@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.17.2 - 2026-12-12
+
+The wire registry lists the node's two remaining peer files, which ANet 0.4.0 writes under
+`<home>/node/`. No existing object, key, reason or golden vector changes.
+
+### Added
+
+- **`<home>/node/paths.cbor` (`PeerPathFile`, `PeerPath`).** The direct-path cache of
+  connectivity v2 section 4.4.2: `{1: v = 1, 2: paths}`, where each path is
+  `{1: endpoint bstr 32, 2: addr bstr, 3: at uint ms, 4: rtt_ms uint}`; `addr` is encoded as an
+  entry of PeerCred key 4 and `rtt_ms` is optional on read. At most 1,000 entries, one per
+  endpoint in increasing byte order, none older than 24 hours.
+- **`<home>/node/admit.cbor` (`PeerAdmitFile`, `PeerAdmission`).** The relay admission state of
+  section 4.3.2: `{1: v = 1, 2: admissions}`, where each admission is
+  `{1: hub tstr (AID), 2: endpoint bstr 32, 3: exp uint ms, 4: ts uint ms}`, at most one per hub
+  in increasing byte order.
+- **Tests.** The four objects are closed, local and owned by CORE with the keys above; the bytes
+  that ANet's `internal/peerlink` writes pass a registry-driven strict check, and a missing
+  required key, an extra key, a wrong size or a wrong type is refused. The golden index lists the
+  objects as covered by no vector, as for the node's other local files. `docs/wire-keys.md` is
+  regenerated.
+
 ## v0.17.1 - 2026-12-12
 
 Registry corrections and additions from the implementations of the hub push and watch channels
