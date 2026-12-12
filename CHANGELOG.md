@@ -2,10 +2,10 @@
 
 ## v0.17.1 - 2026-12-12
 
-Registry corrections from the hub implementation of the push and watch channels (connectivity v2
-revision 5, Appendix B.4). No reason status, frame, field, key or `wire/wsframe` behaviour
-changes, and no golden vector changes a byte. ANetHub 0.4.0 tests its push and watch routes
-against this version.
+Registry corrections and one hub storage table from the hub implementation of the push and watch
+channels (connectivity v2 revision 5, Appendix B.4). No reason status, frame, field, key or
+`wire/wsframe` behaviour changes, and no golden vector changes a byte. ANetHub 0.4.0 tests its
+push and watch routes against this version.
 
 ### Changed
 
@@ -27,10 +27,19 @@ against this version.
 
 ### Added
 
-- **Registry tests for reason statuses and close codes.** A reason code that carries an HTTP
-  status has the same status in every namespace, and no text of the register names a reason with
-  another status; the push and watch routes list the upgrade refusals and name each error status
-  with its reason; the push and watch close notes keep the back-off rules above.
+- **The hub table `relay_dack_via`.** The watching hub's custody copy of a peer's dack for a
+  `via_hub` row (connectivity v2 section 3.2, H1 review M-3):
+  `relay_dack_via(handle, via_hub, dack, exp) PK(handle, via_hub)`. The copy is committed before the
+  `status` frame that carries it, is insert only, expires at most `DAckTTL` (7 days) after the
+  commit, is read only by a query that names that `via_hub`, is counted with `relay_dack` against
+  `MaxDAckRows` and purged with it, and holds no rid, no address and nothing of the connection. It
+  is in the hub storage tables and in the backup `never` list. `docs/wire-keys.md` is regenerated.
+- **Registry tests for reason statuses, close codes and hub storage.** A reason code that carries
+  an HTTP status has the same status in every namespace, and no text of the register names a
+  reason with another status; the push and watch routes list the upgrade refusals and name each
+  error status with its reason; the push and watch close notes keep the back-off rules above;
+  `relay_dack_via` is declared with its key, and every `relay_` table of the hub is outside the
+  backup.
 
 ## v0.17.0 - 2026-12-12
 
