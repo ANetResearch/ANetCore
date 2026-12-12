@@ -2130,11 +2130,11 @@ Authentication: relayauth push in each sub frame (no X-ANet-AID/TS/Seq/Sig on th
 
 Request: WebSocket upgrade (RFC 6455), Sec-WebSocket-Protocol: anet.push.v4, X-ANet-Wire: 4, User-Agent: anet/<version>, no cookies; frames in ws_frames.push
 
-Response: 101 with the same subprotocol; otherwise a wire-3 error body (426 without an upgrade)
+Response: 101 with the same subprotocol; otherwise a wire-3 error body with the status that reasons.hub fixes for its code (no route overrides it), checked in this order: 426 wire_too_old for an older or absent X-ANet-Wire (with required_wire and required_anet), 400 wire_too_new for a newer one; 400 bad_request for a request that is not a WebSocket upgrade or does not offer anet.push.v4, and for one that carries any of X-ANet-AID/TS/Seq/Sig; then 429 rate_limited or 503 overloaded, each with Retry-After
 
-Codes: `wire_too_old`, `wire_too_new`, `rate_limited`, `overloaded`.
+Codes: `wire_too_old`, `wire_too_new`, `bad_request`, `rate_limited`, `overloaded`.
 
-served on the hub's TLS listener (8443) and through nginx 443; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1).
+served on the hub's TLS listener (8443) and through nginx 443; a method other than GET is 404 not_found before any other check; a missing upgrade (typically a proxy that strips Upgrade) is 400 bad_request, never 426, so that it never tells a node to update; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1).
 
 #### `GET /v4/watch`
 
@@ -2142,11 +2142,11 @@ Authentication: none (anonymous side). Side: anonymous.
 
 Request: WebSocket upgrade, Sec-WebSocket-Protocol: anet.watch.v4, X-ANet-Wire: 4, made by the anonymous-side client; frames in ws_frames.watch
 
-Response: 101 with the same subprotocol; otherwise a wire-3 error body
+Response: 101 with the same subprotocol; otherwise a wire-3 error body with the status that reasons.hub fixes for its code (no route overrides it): 426 wire_too_old for an older or absent X-ANet-Wire (with required_wire and required_anet), 400 wire_too_new for a newer one; 400 bad_request for a request that is not a WebSocket upgrade or does not offer anet.watch.v4; 400 identity_headers_not_allowed for one that carries any of X-ANet-AID/TS/Seq/Sig; 429 rate_limited or 503 overloaded (the watch budget), each with Retry-After
 
-Codes: `identity_headers_not_allowed`, `wire_too_old`, `wire_too_new`, `rate_limited`, `overloaded`.
+Codes: `identity_headers_not_allowed`, `wire_too_old`, `wire_too_new`, `bad_request`, `rate_limited`, `overloaded`.
 
-one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes (connectivity v2 §3.2).
+one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes; a method other than GET is 404 not_found before any other check; a missing upgrade is 400 bad_request, never 426; a node that cannot open a watch, or whose watch closes 4503, uses POST /relay/status (connectivity v2 §3.2).
 
 #### `POST /v4/mailbox/standby`
 
@@ -2551,12 +2551,12 @@ Frame `notice_req` from node:
 | Close code | Meaning |
 |---|---|
 | 1000 | normal close by the node |
-| 4000 | normal close by the hub, after bye |
+| 4000 | normal close by the hub that asks for no back-off; not used on push by hub 0.4.0, and never after bye |
 | 4400 | bad frame |
 | 4401 | every subscription failed, or no valid sub within 10 s of hello |
 | 4408 | silence beyond 60 s |
 | 4429 | rate limited |
-| 4503 | overloaded or shutting down |
+| 4503 | overloaded or shutting down: always after bye overloaded or shutdown, so that the close code alone asks for back-off; a 4503 without a preceding bye is treated as a bye without retry_after |
 | 1009 | frame above the size limit of its direction |
 
 Reasons: `bad_frame`, `unauthorized`, `ts_stale`, `replayed`, `unknown_aid`, `bad_authority`, `sub_limit`, `not_subscribed`, `overloaded`, `shutdown`, `rate_limited`, `bad_ack_item`.
@@ -2617,7 +2617,7 @@ Frame `err` from hub:
 | 4401 | no watch frame within 10 s of hello |
 | 4408 | silence beyond 60 s |
 | 4429 | rate limited |
-| 4503 | overloaded or shutting down |
+| 4503 | overloaded or shutting down (the watch channel has no bye), or the first answer for the via_hub row cannot be given (the peer does not answer, or answers an error), in which case no status is sent; the node then uses POST /relay/status, which answers home_unreachable as before |
 | 1009 | frame above the size limit |
 
 Reasons: `bad_frame`, `bad_status_query`, `rate_limited`, `overloaded`, `shutdown`.
@@ -3003,8 +3003,8 @@ Hub (wire 4):
 | `bad_authority` | 403 | push | sub names an authority that is not one of this hub's (SR-1) |
 | `sub_limit` | 429 | push | 64 subscriptions on one push connection |
 | `not_subscribed` | 400 | push | ack, defer, redo or notice_req for an AID the connection does not carry |
-| `overloaded` | 503 | push | the hub sheds connections; carries retry_after or Retry-After |
-| `shutdown` | 503 | push | the hub is stopping (bye) |
+| `overloaded` | 503 | push | the hub sheds connections; carries retry_after or Retry-After; on push the bye is followed by close 4503 |
+| `shutdown` | 503 | push | the hub is stopping (bye); on push the bye is followed by close 4503 |
 | `not_witness` | 403 | push | notice_error at a hub that is not the AID's witness (a standby) |
 | `standby_is_witness` | 409 | standby | the KEL's witness is this hub: it takes /register |
 | `standby_witness_not_member` | 403 | standby | the KEL's witness is not a roster hub with role mailbox |
@@ -3071,8 +3071,8 @@ Retired or never introduced (never to be reused):
 | Where | Table | Columns | Never | Notes |
 |---|---|---|---|---|
 | hub | `relay_message` | id INTEGER PK AUTOINCREMENT (recipient cursor and ack only); rid BLOB(16) NOT NULL UNIQUE (sender only); to_aid; env_digest BLOB(32) NOT NULL; class INTEGER (1 or 2; kind 0 counts as 2); cap_id BLOB(16), NULL for kind 0; size; created_at (= accepted_at, read in the queueing transaction); exp INTEGER NULL; payload | `sender`, `kind`, `ix`, `kid` | UNIQUE(to_aid, env_digest); partial index WHERE exp IS NOT NULL |
-| hub | `other` | relay_dack(handle PK, dack, exp); relay_redelivery(env_digest PK, count, window_start); cap_revocation(owner, cap_id, revoked_at) PK(owner, cap_id); quota_override; agent.dir_hash; agent.dir_box; notice_cache; restore_state; restore_released; kel_hwm; agent.tip_seq; agent.tip_head; x402_first_verify; dereg_event | — | every path that deletes an agent row goes through aghub.DeregisterTx; areas register their AID-keyed deletions in deregSteps |
-| hub | `backup` | includes cap_revocation, quota_override, the admission tables and the ledger-window tables | `relay_message`, `relay_dack`, `relay_redelivery`, `notice_cache`, `dereg_event`, `keys/review_tag.key` | — |
+| hub | `other` | relay_dack(handle PK, dack, exp); relay_dack_via(handle, via_hub, dack, exp) PK(handle, via_hub); relay_redelivery(env_digest PK, count, window_start); cap_revocation(owner, cap_id, revoked_at) PK(owner, cap_id); quota_override; agent.dir_hash; agent.dir_box; notice_cache; restore_state; restore_released; kel_hwm; agent.tip_seq; agent.tip_head; x402_first_verify; dereg_event | — | every path that deletes an agent row goes through aghub.DeregisterTx; areas register their AID-keyed deletions in deregSteps; relay_dack_via is the watching hub's custody copy of a peer hub's dack for a via_hub row (connectivity v2 §3.2, §4.3.2): saved only on the watch path and only for an item whose (rid, handle) that watch connection asked about, committed with exp = now + DAckTTL (7 days) before the status frame that carries it; insert only (a copy already held for (handle, via_hub) keeps its own lifetime); a pushed status never shortens it, and got, or a later POST /relay/status that answers the item done, cuts it to DAckFetchedTTL (10 minutes); read only by a /relay/status or watch that names that via_hub, for an item the peer answers unknown, and never by a local query; separate from relay_dack and not counted against MaxDAckRows: each peer hub has a quota of 100,000 rows, past which only that peer's oldest rows (lowest exp first) are evicted and the counter dack_via_evicted for that peer hub is raised (labelled with the peer's hub AID, never with a handle); the janitor deletes rows with exp <= now; it holds no rid, no address and nothing of the connection |
+| hub | `backup` | includes cap_revocation, quota_override, the admission tables and the ledger-window tables | `relay_message`, `relay_dack`, `relay_dack_via`, `relay_redelivery`, `notice_cache`, `dereg_event`, `keys/review_tag.key` | — |
 | daemon | `outbox` | the delivery outbox columns; sealed_kid; sealed_kid_na; sealed_kss; sealed_notice_at; body (data-key ciphertext) | `access` | the capability credential is rebuilt on every attempt |
 | daemon | `outbox_ver` | the delivery outbox version columns, with via renamed via_hub | — | — |
 | daemon | `other` | caps_issued; caps_held; ix_key; ix_dek; interaction.peer_rk; pending.peer_rk; cancel_tomb; refused.reason; interaction.reason_variant TEXT NOT NULL DEFAULT ''; interaction.reason_arg TEXT NOT NULL DEFAULT ''; message.client_key; client_digest; client_unanswered; review_seed; review_rsalt; pay_note; peer_ext_card; liab_proof; review_outbox; pending row arrival | — | — |
@@ -3107,6 +3107,8 @@ Retired or never introduced (never to be reused):
 | `anet-peer-admit/1` | label | active | proof of possession for /v4/peer/admit: Ed25519(endpoint key, "anet-peer-admit/1" \|\| 0x00 \|\| hubAID \|\| 0x00 \|\| decimal(ts) \|\| 0x00 \|\| endpoint \|\| nonce) (PEERADMIT-1) |
 | `anet-peer-withdraw/1` | label | active | proof of possession for /v4/peer/withdraw: Ed25519(endpoint key, "anet-peer-withdraw/1" \|\| 0x00 \|\| hubAID \|\| 0x00 \|\| decimal(ts) \|\| 0x00 \|\| endpoint) (PEERWITHDRAW-1) |
 | `anet-node/1` | json-format | active | format of <home>/node/node.json (§3.5.3) |
+| `anet-node` | name | active | service name of the node of the account's ~/.anet: systemd user unit anet-node.service, launchd label org.anet0.anet-node, scheduled task \ANet\anet-node; a standalone node installs no service (§3.5.1, rev 5) |
+| `anet-node-` | name | active | service name prefix of the node of any other home: anet-node-<h>, where <h> is the lowercase hex of the first 8 bytes (16 hex digits) of SHA-256 over the bytes of the resolved home path (made absolute, cleaned, symbolic links evaluated; for a home that does not exist yet, its parent evaluated and the last element joined); the name is anet-node exactly when that path equals the resolved <account home>/.anet; systemd user unit anet-node-<h>.service, launchd label org.anet0.anet-node-<h>, scheduled task \ANet\anet-node-<h> (§3.5.1, rev 5) |
 
 ## Identity-key signers
 

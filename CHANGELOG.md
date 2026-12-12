@@ -1,5 +1,58 @@
 # Changelog
 
+## v0.17.1 - 2026-12-12
+
+Registry corrections and additions from the implementations of the hub push and watch channels
+and of the node process (connectivity v2 revision 5: Appendix B.4, sections 3.2 and 3.5.1): one
+hub storage table and the node's service names. No reason status, frame, field, key or
+`wire/wsframe` behaviour changes, and no golden vector changes a byte. ANetHub 0.4.0 tests its
+push and watch routes against this version.
+
+### Changed
+
+- **The upgrade refusals of `/v4/push` and `/v4/watch` carry the status of their reason.** The
+  answer text of both routes stated 426 for a request without an upgrade. A reason code has one
+  status everywhere: 426 is only `wire_too_old` (an older or absent `X-ANet-Wire`), a newer wire is
+  400 `wire_too_new`, and a request that is not a WebSocket upgrade or does not offer the
+  subprotocol is 400 `bad_request`, so that a proxy that strips `Upgrade` never tells a node to
+  update. On push, any of `X-ANet-AID/TS/Seq/Sig` on the upgrade is also 400 `bad_request`. Both
+  routes now list `bad_request` in `reasons`, and their notes state that a method other than GET is
+  404 `not_found` before any other check.
+- **The close-code notes state when a close asks for back-off.** On push, close 4503 always
+  follows `bye` `overloaded` or `shutdown`, and a 4503 without a preceding `bye` is treated as a
+  `bye` without `retry_after`; close 4000 asks for no back-off, is not used on push by hub 0.4.0
+  and never follows `bye`. On watch, which has no `bye`, close 4503 also ends a watch whose first
+  answer for its `via_hub` row cannot be given; no `status` is sent and the node uses
+  `POST /relay/status`. The hub reasons `overloaded` and `shutdown` note that close 4503 follows
+  the `bye`. `docs/wire-keys.md` is regenerated.
+
+### Added
+
+- **The hub table `relay_dack_via`.** The watching hub's custody copy of a peer's dack for a
+  `via_hub` row (connectivity v2 section 3.2, H1 review M-3):
+  `relay_dack_via(handle, via_hub, dack, exp) PK(handle, via_hub)`. A copy is saved only on the
+  watch path, for an item the watch connection asked about, and committed before the `status` frame
+  that carries it. It is insert only and lives `DAckTTL` (7 days); `got`, or a later
+  `POST /relay/status` that answers the item done, cuts it to `DAckFetchedTTL` (10 minutes). Only
+  a query that names that `via_hub` reads it. The table is separate from `relay_dack` and does not
+  count against `MaxDAckRows`: each peer hub has a quota of 100,000 rows, past which only that
+  peer's oldest rows are evicted and the counter `dack_via_evicted` for that peer hub is raised.
+  It holds no rid, no address and nothing of the connection, and is in the hub storage tables and
+  in the backup `never` list. `docs/wire-keys.md` is regenerated.
+- **The node's service names `anet-node` and `anet-node-`.** `anet-node` names the node of the
+  account's `~/.anet`; any other home is `anet-node-<h>`, where `<h>` is the lowercase hex of the
+  first 8 bytes (16 hex digits) of SHA-256 over the bytes of the resolved home path (made
+  absolute, cleaned, symbolic links evaluated). The service managers use the name as the systemd
+  user unit `<name>.service`, the launchd label `org.anet0.<name>` and the scheduled task
+  `\ANet\<name>`; a standalone node installs no service. Both are registered strings of class
+  `name`, so the scan accepts them in ANet. `docs/wire-keys.md` is regenerated.
+- **Registry tests for reason statuses, close codes, hub storage and service names.** A reason code that carries
+  an HTTP status has the same status in every namespace, and no text of the register names a
+  reason with another status; the push and watch routes list the upgrade refusals and name each
+  error status with its reason; the push and watch close notes keep the back-off rules above;
+  `relay_dack_via` is declared with its key and its own bound per peer hub, and every `relay_`
+  table of the hub is outside the backup; both service names are registered with their hash input and manager forms.
+
 ## v0.17.0 - 2026-12-12
 
 The kernel of connectivity v2: hub wire 4, the federation roster and hub records, the peer link,
