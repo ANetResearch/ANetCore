@@ -1,10 +1,10 @@
 {
   "format": "anet-wire-registry/1",
-  "release": "0.3.0",
-  "about": "Machine-readable register of anet 0.3.0 wire keys, labels, relayauth actions, reason codes, hub API and control fields, metadata keys and events. Frozen with the 0.3.0 core design: any change goes in one commit together with the design and the affected golden vectors. Checked by wire/registry_test.go and, against the code of each repository, by wire/scan; docs/wire-keys.md is generated from it by wire/gen.",
+  "release": "0.4.0",
+  "about": "Machine-readable register of anet 0.4.0 wire keys, labels, relayauth actions, reason codes, hub API, WebSocket frames and control fields, metadata keys and events. Frozen with the 0.3.0 core design and extended by connectivity v2 (wire 4): any change goes in one commit together with the design and the affected golden vectors. Checked by wire/registry_test.go and, against the code of each repository, by wire/scan; docs/wire-keys.md is generated from it by wire/gen.",
   "versions": [
-    {"id": "V1", "layer": "release", "value": "ANetCore v0.16.0; anet 0.3.0; ANetHub 0.3.0; ANetLink 0.2.0 (C1 v1)", "where": "Go module tags, go.mod", "const": "ANetHub internal/aghub RequiredAnet = \"0.3.0\""},
-    {"id": "V2", "layer": "hub wire", "value": "X-ANet-Wire: 3", "where": "request and response header", "const": "ANetHub wireVersion = 3; ANet hubapi.WireVersion = 3"},
+    {"id": "V1", "layer": "release", "value": "ANetCore v0.17.0; anet 0.4.0; ANetHub 0.4.0; ANetLink 0.2.0 (C1 v1)", "where": "Go module tags, go.mod", "const": "ANetHub internal/aghub RequiredAnet = \"0.4.0\""},
+    {"id": "V2", "layer": "hub wire", "value": "X-ANet-Wire: 4; 3 accepted on the light-node route set", "where": "request and response header", "const": "ANetHub wireVersion = 4; ANet hubapi.WireVersion = 4"},
     {"id": "V3", "layer": "outer envelope", "value": "v = 2: key 7 access required, key 8 exp optional", "where": "outer key 1", "const": "seal.EnvelopeVersion = 2"},
     {"id": "V4", "layer": "HPKE info label", "value": "anet-seal/v2; second layer anet-ix/v2", "where": "info map key 1", "const": "seal.HPKELabel, seal.IXLabel"},
     {"id": "V5", "layer": "layer-1 plaintext", "value": "Wrap (with or without a second layer)", "where": "Wrap", "const": "seal"},
@@ -14,12 +14,13 @@
     {"id": "V9", "layer": "identity file", "value": "anet.identity/2", "where": "file key 0", "const": "identity"},
     {"id": "V10", "layer": "new signed objects", "value": "anet.cap/1, anet.ksn/1, anet.receipt/2, anet.review/2, anet.review-att/1", "where": "body key 0", "const": "-"},
     {"id": "V11", "layer": "relayauth", "value": "preimage anet-relay/v2/ unchanged; the action set of relayauth.actions; replay rule RC1", "where": "X-ANet-* headers", "const": "relayauth"},
-    {"id": "V12", "layer": "p2p frames", "value": "v: 3: adds dack, addr; removes not_delivered, reach, reachable", "where": "frame v", "const": "ANet module/p2p WireVersion = 3; tools/anetpeer"},
+    {"id": "V12", "layer": "p2p frames", "value": "p2p frames removed (the out-of-process peer protocol and tools/anetpeer are gone; the transport is in process)", "where": "-", "const": "-"},
     {"id": "V13", "layer": "C1 (ANet <-> ANetLink)", "value": "v1: CBOR only, /v1/*", "where": "URL path prefix", "const": "ANet provider/anetlink; ANetLink northbound/c1serv"},
     {"id": "V14", "layer": "A2A card", "value": "anet-relay/v2 binding; anet-p2p/v1 and anet-pricing/v1 removed; anet-price/v1 (extended card only), anet-preview/v1", "where": "card URIs", "const": "a2acard.BindingRelayURI; ANet module/card.go"},
     {"id": "V15", "layer": "evidence and payment", "value": "evidence v2; supply chain v2 (anet.supply.epoch, ael VersionMajor2); vouchers removed", "where": "body key 0; ael EventType", "const": "evidence, ael"},
     {"id": "V16", "layer": "local data", "value": "PRAGMA user_version = 3 (interactions.db, hub.db); enc_keys.cbor v = 2; removed config.json keys refuse to start", "where": "SQLite header; file key", "const": "ANet internal/runtime/interactions; ANetHub internal/aghub"},
-    {"id": "V17", "layer": "local A2A", "value": "A2A 1.0; error detail domain agentnetwork.org.cn", "where": "-", "const": "module/a2a"}
+    {"id": "V17", "layer": "local A2A", "value": "A2A 1.0; error detail domain agentnetwork.org.cn", "where": "-", "const": "module/a2a"},
+    {"id": "V18", "layer": "peer link", "value": "anet/1: LinkDeliver, LinkAnswer; one bidirectional QUIC stream per envelope", "where": "QUIC ALPN", "const": "peerwire.ALPN"}
   ],
   "objects": [
     {
@@ -148,8 +149,10 @@
         {"n": 2, "name": "holder_seed", "type": "bstr", "size": 32, "req": "must", "status": "active", "note": "holder Ed25519 private seed"},
         {"n": 3, "name": "home", "type": "tstr", "req": "must", "status": "active", "note": "issuer's hub AID (a routing hint, not a URL)"},
         {"n": 4, "name": "ix", "type": "tstr", "req": "may", "status": "active", "note": "present: a one-shot capability for this interaction only; must equal inner ix"},
-        {"n": 5, "name": "p2p", "type": "tstr", "req": "may", "status": "active", "note": "issuer's direct address host:port; only with class = 1 and no key 4"},
-        {"n": 6, "name": "pay", "type": "bool", "req": "may", "status": "active", "note": "true: the issuer prices a capability; only without key 4"}
+        {"n": 5, "status": "retired", "was": "p2p", "note": "retired in wire 4 (SR-23): never written; a decoder still type-checks it (text host:port, at most 262 bytes) and its placement (only with class = 1 and no key 4), then ignores the value"},
+        {"n": 6, "name": "pay", "type": "bool", "req": "may", "status": "active", "note": "true: the issuer prices a capability; only without key 4"},
+        {"n": 7, "name": "peer", "type": "<PeerCred>", "req": "may", "status": "active", "note": "issuer's peer locator; only with class = 1 and no key 4; exp at most cap_exp and the message ts + 14 days"},
+        {"n": 8, "name": "mbox", "type": "[tstr]", "req": "may", "status": "active", "note": "0-2 standby hub AIDs, distinct, none equal to key 3; entries only with class = 1 and no key 4 (SR-21); the empty array states that the issuer parses keys 7 and 8 (SR-4)"}
       ]
     },
     {
@@ -529,6 +532,47 @@
       "shapes": [
         {"when": "alg = argon2id: passphrase-protected recovery file", "keys": [1, 2, 3, 4, 5]},
         {"when": "alg = local: unprotected recovery file, AEAD key = the 32 bytes of recovery_local.key", "keys": [1]}
+      ]
+    },
+    {
+      "name": "PeerCred",
+      "group": "peer",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "SS",
+      "desc": "Peer locator in Grant key 7: what a contact dials to deliver directly (connectivity v2 §4.2.2). At least one of keys 3 and 4; encoded size at most 262 bytes.",
+      "keys": [
+        {"n": 1, "name": "v", "type": "uint", "req": "must", "status": "active", "note": "1 = go-iroh profile; other values refused (2 reserved)"},
+        {"n": 2, "name": "id", "type": "bstr", "size": 32, "req": "must", "status": "active", "note": "endpoint ID: Ed25519 public key, not of small order"},
+        {"n": 3, "name": "relay", "type": "tstr", "req": "may", "status": "active", "note": "https:// + lowercase DNS name (an IP literal only with key 6) + optional :port + /; at most 96 bytes; no user info, query or fragment"},
+        {"n": 4, "name": "direct", "type": "[bstr]", "req": "may", "status": "active", "note": "1-4 distinct entries: 6 bytes (IPv4, port) or 18 bytes (IPv6 not IPv4-mapped, port), big-endian, port not 0"},
+        {"n": 5, "name": "exp", "type": "uint", "req": "must", "status": "active", "note": "unix ms; at most the capability's cap_exp and the message ts + 14 days"},
+        {"n": 6, "name": "pin", "type": "bstr", "size": 32, "req": "may", "status": "active", "note": "SHA-256 of the relay's TLS SubjectPublicKeyInfo; only with key 3, only for a relay not in the roster (P2)"}
+      ]
+    },
+    {
+      "name": "LinkDeliver",
+      "group": "peer",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "Peer link header from the initiator (ALPN anet/1, §4.1.7): u16 length (1-4096), this map, then size envelope bytes and FIN.",
+      "keys": [
+        {"n": 1, "name": "to", "type": "tstr", "req": "must", "status": "active", "note": "recipient AID hosted by the responder"},
+        {"n": 2, "name": "size", "type": "uint", "req": "must", "status": "active", "note": "envelope bytes that follow, 1-100663296 (96 MiB)"}
+      ]
+    },
+    {
+      "name": "LinkAnswer",
+      "group": "peer",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "Peer link answer from the responder (§4.1.7): u16 length (1-4096), this map, FIN.",
+      "keys": [
+        {"n": 1, "name": "code", "type": "uint", "req": "must", "status": "active", "note": "0 ack, 1 nack, 2 busy, 3 bad, 4 unknown_to"},
+        {"n": 2, "name": "dack", "type": "bstr", "size": 80, "req": "may", "status": "active", "note": "only with code 0, when the recipient made a dack; confirms only if it verifies"},
+        {"n": 3, "name": "reason", "type": "tstr", "req": "may", "status": "active", "note": "at most 64 bytes, for logs; only with code 1, 2 or 3"}
       ]
     },
     {
@@ -1362,6 +1406,54 @@
       ]
     },
     {
+      "name": "PeerKeyFile",
+      "group": "local",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "<home>/node/peer.key, 0600: the node's peer endpoint key (connectivity v2 §3.5.2).",
+      "keys": [
+        {"n": 1, "name": "v", "type": "uint", "req": "must", "status": "active", "note": "1"},
+        {"n": 2, "name": "seed", "type": "bstr", "size": 32, "req": "must", "status": "active", "note": "Ed25519 private seed; the public key is the endpoint ID"},
+        {"n": 3, "name": "created", "type": "uint", "req": "must", "status": "active", "note": "unix ms"}
+      ]
+    },
+    {
+      "name": "PeerTokenFile",
+      "group": "local",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "<home>/node/tokens.cbor, 0600: unspent relay admission tokens (connectivity v2 §4.3.2).",
+      "keys": [
+        {"n": 1, "name": "v", "type": "uint", "req": "must", "status": "active", "note": "1"},
+        {"n": 2, "name": "tokens", "type": "[<PeerToken>]", "req": "must", "status": "active", "note": "at most 8 per hub; ordered by hub, then kid, then nonce"}
+      ]
+    },
+    {
+      "name": "PeerToken",
+      "group": "local",
+      "class": "plain",
+      "keyspace": "closed",
+      "owner": "CORE",
+      "desc": "One unspent admission token of a PeerTokenFile: the VOPRF output for the input anet-peer-token/1 || 0x00 || nonce under the hub's key of week kid.",
+      "keys": [
+        {"n": 1, "name": "hub", "type": "tstr", "req": "must", "status": "active", "note": "AID of the issuing hub"},
+        {"n": 2, "name": "kid", "type": "uint", "req": "must", "status": "active", "note": "week number: floor(unix ms / 604800000)"},
+        {"n": 3, "name": "nonce", "type": "bstr", "size": 32, "req": "must", "status": "active"},
+        {"n": 4, "name": "out", "type": "bstr", "size": 64, "req": "must", "status": "active", "note": "RFC 9497 VOPRF output, ristretto255-SHA512"}
+      ]
+    },
+    {
+      "name": "HubRecordSigInput",
+      "group": "federation",
+      "class": "D",
+      "keyspace": "external",
+      "owner": "CORE",
+      "desc": "What a hub's identity key signs for its hub record (§3.4.3): anet-hub-record/1 || 0x00 || SHA-256(record JSON bytes), the record bytes exactly as served. Not a CBOR map.",
+      "keys": []
+    },
+    {
       "name": "OrgGenesis",
       "group": "module",
       "class": "A",
@@ -1492,7 +1584,7 @@
     {"id": "L36", "values": ["anet-local-aead/v1", "anet-local-mac/v1"], "class": "C", "kind": "label", "since": "0.3.0", "build": "aead_key = HKDF-SHA256(ikm = ix_dek, salt = empty, info = \"anet-local-aead/v1\", L = 32); mac_key = HKDF-SHA256(ikm = ix_dek, salt = empty, info = \"anet-local-mac/v1\", L = 32)", "key": "ix_dek", "owner": "FS, CUX", "golden": "LOCAL-1", "local": true},
     {"id": "L37", "values": ["anet-client-key/v1"], "class": "B", "kind": "label", "since": "0.3.0", "build": "client_key = SHA-256(\"anet-client-key/v1\" || 0x00 || messageId)", "key": "-", "owner": "CUX", "golden": "LOCAL-1", "local": true},
     {"id": "L38", "values": ["anet-client-msg/v1"], "class": "B", "kind": "label", "since": "0.3.0", "build": "client_digest = HMAC-SHA256(mac_key, \"anet-client-msg/v1\" || 0x00 || canon(normalized content)); canon: members sorted (RFC 8785 3.2.3), strings escaped (3.2.2.2), no whitespace, numbers kept as the client wrote them", "key": "mac_key derived from ix_dek", "owner": "CUX", "golden": "LOCAL-1", "local": true},
-    {"id": "L39", "values": ["anet.delegate/1", "anet.message/1", "anet.status/1", "anet.result/1", "anet.card.get/1", "anet.card/1"], "class": "type", "kind": "typetag", "since": "0.3.0", "build": "inner type (key 4); not a signing label; inside the signature preimage", "key": "-", "owner": "-", "golden": "SEALED-2A, CARD-1"},
+    {"id": "L39", "values": ["anet.delegate/1", "anet.message/1", "anet.status/1", "anet.result/1", "anet.card.get/1", "anet.card/1", "anet.peercred/1"], "class": "type", "kind": "typetag", "since": "0.3.0", "build": "inner type (key 4); not a signing label; inside the signature preimage", "key": "-", "owner": "-", "golden": "SEALED-2A, CARD-1"},
     {"id": "L40", "values": ["anet/localpeer-key/v1", "anet-release/1", "anet-release/2", "anet-official/1", "anet-suite-identity-v1/cur", "anet-suite-identity-v1/nxt", "anet-suite-test-key-v1"], "class": "carried", "kind": "carried", "since": "0.2.1", "build": "unchanged", "key": "-", "owner": "-", "golden": "unchanged"},
     {"id": "L41", "values": ["anet.org-genesis/1"], "class": "A", "kind": "typetag", "since": "0.3.0", "build": "org_id = CID(coredet(OrgGenesis)); not signed", "key": "-", "owner": "CORE", "golden": "MODOBJ-1"},
     {"id": "L42", "values": ["anet.org-cred/1"], "class": "A", "kind": "typetag", "since": "0.3.0", "build": "SignedCredential.env signs coredet(OrgCredBody)", "key": "issuer identity current key", "owner": "CORE", "golden": "MODOBJ-1"},
@@ -1522,15 +1614,24 @@
       {"name": "fed_reviews", "route": "GET /fed/v3/reviews", "signer": "peer hub", "status": "active", "owner": "CORE"},
       {"name": "fed_cards", "route": "GET /fed/v3/cards", "signer": "peer hub", "status": "active", "owner": "CORE"},
       {"name": "fed_clear", "route": "POST /fed/v3/clear", "signer": "peer hub", "status": "active", "owner": "CORE"},
+      {"name": "push", "route": "GET /v4/push", "signer": "agent", "status": "active", "owner": "CORE"},
+      {"name": "peer_token", "route": "POST /v4/peer/tokens", "signer": "agent", "status": "active", "owner": "SS"},
+      {"name": "standby", "route": "POST /v4/mailbox/standby", "signer": "agent", "status": "active", "owner": "CORE"},
+      {"name": "standby_leave", "route": "POST /v4/mailbox/standby:leave", "signer": "agent", "status": "active", "owner": "CORE"},
+      {"name": "fed_peer_admit", "route": "POST /fed/v4/peer-admit", "signer": "peer hub", "status": "active", "owner": "SS"},
+      {"name": "fed_peer_ban", "route": "POST /fed/v4/peer-ban", "signer": "peer hub", "status": "active", "owner": "SS"},
+      {"name": "fed_standby_bucket", "route": "POST /fed/v4/standby:bucket", "signer": "peer hub", "status": "active", "owner": "CORE"},
+      {"name": "fed_roster", "route": "GET /fed/v4/roster", "signer": "peer hub", "status": "active", "owner": "CORE"},
+      {"name": "fed_events", "route": "GET /fed/v4/events", "signer": "peer hub", "status": "active", "owner": "DLV"},
       {"name": "send", "route": "-", "signer": "-", "status": "retired", "owner": "SS"},
       {"name": "p2p", "route": "-", "signer": "-", "status": "retired", "owner": "SS"},
       {"name": "fedkeys", "route": "-", "signer": "-", "status": "retired", "owner": "SS"}
     ]
   },
   "hub_api": {
-    "wire": 3,
+    "wire": 4,
     "headers": [
-      {"name": "X-ANet-Wire", "dir": "request and response", "where": "every hub request and response", "value": "3", "owner": "CORE"},
+      {"name": "X-ANet-Wire", "dir": "request and response", "where": "every hub request and response", "value": "4; 3 accepted on the light-node route set (byte-identical wire-3 answers)", "owner": "CORE"},
       {"name": "X-ANet-AID", "dir": "request", "where": "relayauth routes, /fed/v3/* included", "value": "signer AID", "owner": "CORE, HPP"},
       {"name": "X-ANet-TS", "dir": "request", "where": "relayauth routes; kind-0 /relay/send", "value": "unix ms", "owner": "CORE, HPP"},
       {"name": "X-ANet-Seq", "dir": "request", "where": "relayauth routes", "value": "key_state_seq", "owner": "CORE, HPP"},
@@ -1548,6 +1649,7 @@
         "method": "POST",
         "path": "/relay/session",
         "auth": "relayauth session",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
@@ -1569,6 +1671,7 @@
         "method": "POST",
         "path": "/relay/send",
         "auth": "kind 0: session MAC; kind 1: none (the capability)",
+        "side": "by-access",
         "request": {"raw": "application/vnd.anet.envelope+cbor: the envelope bytes"},
         "response": {
           "fields": [
@@ -1585,11 +1688,13 @@
         "method": "POST",
         "path": "/relay/poll",
         "auth": "relayauth poll",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
             {"name": "limit", "type": "uint", "req": "may"},
-            {"name": "after_id", "type": "uint", "req": "may"}
+            {"name": "after_id", "type": "uint", "req": "may"},
+            {"name": "wait_ms", "type": "uint", "req": "may", "note": "wire 4 only (a wire-3 request with it is 400 bad_request); 0-25000: hold an empty page until a row is committed or the time passes; one waiting request per AID, a newer one ends the older"}
           ]
         },
         "response": {
@@ -1616,6 +1721,7 @@
         "method": "POST",
         "path": "/relay/ack",
         "auth": "relayauth ack",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
@@ -1645,6 +1751,7 @@
         "method": "POST",
         "path": "/relay/status",
         "auth": "none (anonymous side)",
+        "side": "anonymous",
         "request": {
           "strict": true,
           "fields": [
@@ -1681,6 +1788,7 @@
         "method": "POST",
         "path": "/mailbox/revoke",
         "auth": "relayauth revoke",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
@@ -1700,6 +1808,7 @@
         "method": "POST",
         "path": "/directory:bucket",
         "auth": "none (anonymous side)",
+        "side": "anonymous",
         "request": {
           "strict": true,
           "fields": [
@@ -1731,6 +1840,7 @@
         "method": "POST",
         "path": "/register",
         "auth": "relayauth register",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
@@ -1789,6 +1899,7 @@
         "method": "POST",
         "path": "/agents/{aid}/keys",
         "auth": "relayauth keys",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
@@ -1805,6 +1916,7 @@
         "method": "GET",
         "path": "/agents/{aid}/keys",
         "auth": "none",
+        "side": "signed",
         "response": {
           "fields": [
             {"name": "aid", "type": "string", "req": "must"},
@@ -1820,6 +1932,7 @@
         "method": "POST",
         "path": "/agents/kel:push",
         "auth": "none; rate limited per client address (IPv4 address, IPv6 /64): 60/min, burst 20 (KELPushRate)",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
@@ -1842,6 +1955,7 @@
         "method": "GET",
         "path": "/hub/identity",
         "auth": "none",
+        "side": "anonymous",
         "response": {
           "partial": true,
           "fields": [
@@ -1855,6 +1969,7 @@
         "method": "GET",
         "path": "/hub/kels",
         "auth": "none",
+        "side": "anonymous",
         "response": {
           "fields": [
             {
@@ -1875,6 +1990,7 @@
         "method": "GET",
         "path": "/agents/{aid}/kel",
         "auth": "none",
+        "side": "signed",
         "response": {
           "fields": [
             {"name": "aid", "type": "string", "req": "must"},
@@ -1889,6 +2005,7 @@
         "method": "GET",
         "path": "/a2a/v1/agents",
         "auth": "none (anonymous side)",
+        "side": "anonymous",
         "response": {
           "partial": true,
           "fields": [
@@ -1904,6 +2021,7 @@
         "method": "GET",
         "path": "/agents",
         "auth": "none (anonymous side)",
+        "side": "anonymous",
         "response": {
           "partial": true,
           "fields": [
@@ -1919,6 +2037,7 @@
         "method": "GET",
         "path": "/agents/{aid}/balance",
         "auth": "relayauth balance",
+        "side": "signed",
         "response": {
           "partial": true,
           "fields": [
@@ -1932,6 +2051,7 @@
         "method": "GET",
         "path": "/agents/{aid}/ledger",
         "auth": "relayauth ledger",
+        "side": "signed",
         "response": {
           "partial": true,
           "fields": [
@@ -1946,6 +2066,7 @@
         "method": "GET",
         "path": "/agents/{aid}/redemptions",
         "auth": "relayauth redemptions",
+        "side": "signed",
         "response": {
           "partial": true,
           "fields": [
@@ -1960,6 +2081,7 @@
         "method": "GET",
         "path": "/agents/{aid}/liability-proof",
         "auth": "relayauth liab_proof",
+        "side": "signed",
         "response": {
           "fields": [
             {"name": "to_day", "type": "uint", "req": "must"},
@@ -1989,6 +2111,7 @@
         "method": "POST",
         "path": "/reviews",
         "auth": "relayauth review",
+        "side": "signed",
         "request": {
           "strict": true,
           "fields": [
@@ -2007,18 +2130,19 @@
         "owner": "HPP",
         "note": "<= 16 KiB"
       },
-      {"method": "GET", "path": "/agents/{aid}/reputation", "auth": "none", "owner": "HPP"},
-      {"method": "GET", "path": "/graph", "auth": "none", "owner": "HPP", "note": "edges removed"},
-      {"method": "GET", "path": "/x402/supply", "auth": "none", "owner": "HPP", "note": "published epochs only"},
-      {"method": "GET", "path": "/x402/issuance", "auth": "none", "owner": "HPP", "note": "published epochs only"},
-      {"method": "GET", "path": "/x402/issuance/head", "auth": "none", "owner": "HPP", "note": "published epochs only"},
-      {"method": "POST", "path": "/x402/verify", "auth": "as before", "owner": "HPP", "note": "x402 standard; errorReason adds payee_not_local, auth_window_too_long"},
-      {"method": "POST", "path": "/x402/settle", "auth": "as before", "owner": "HPP", "note": "x402 standard; errorReason adds payee_not_local, auth_window_too_long"},
-      {"method": "GET", "path": "/x402/resource/*", "auth": "-", "reasons": ["gateway_removed"], "owner": "HPP", "note": "410 tombstone"},
+      {"method": "GET", "path": "/agents/{aid}/reputation", "auth": "none", "side": "anonymous", "owner": "HPP"},
+      {"method": "GET", "path": "/graph", "auth": "none", "side": "anonymous", "owner": "HPP", "note": "edges removed"},
+      {"method": "GET", "path": "/x402/supply", "auth": "none", "side": "anonymous", "owner": "HPP", "note": "published epochs only"},
+      {"method": "GET", "path": "/x402/issuance", "auth": "none", "side": "anonymous", "owner": "HPP", "note": "published epochs only"},
+      {"method": "GET", "path": "/x402/issuance/head", "auth": "none", "side": "anonymous", "owner": "HPP", "note": "published epochs only"},
+      {"method": "POST", "path": "/x402/verify", "auth": "as before", "side": "signed", "owner": "HPP", "note": "x402 standard; errorReason adds payee_not_local, auth_window_too_long"},
+      {"method": "POST", "path": "/x402/settle", "auth": "as before", "side": "signed", "owner": "HPP", "note": "x402 standard; errorReason adds payee_not_local, auth_window_too_long"},
+      {"method": "GET", "path": "/x402/resource/*", "auth": "-", "side": "anonymous", "reasons": ["gateway_removed"], "owner": "HPP", "note": "410 tombstone"},
       {
         "method": "POST",
         "path": "/fed/v3/forward",
         "auth": "relayauth fed_forward, peer hubs only",
+        "side": "peer-hub",
         "request": {"raw": "the envelope bytes, with X-ANet-Access"},
         "response": {
           "fields": [
@@ -2035,6 +2159,7 @@
         "method": "POST",
         "path": "/fed/v3/directory:bucket",
         "auth": "relayauth fed_bucket",
+        "side": "peer-hub",
         "request": {
           "strict": true,
           "fields": [
@@ -2066,6 +2191,7 @@
         "method": "POST",
         "path": "/fed/v3/relay-status",
         "auth": "relayauth fed_status",
+        "side": "peer-hub",
         "request": {
           "strict": true,
           "fields": [
@@ -2100,6 +2226,7 @@
         "method": "POST",
         "path": "/fed/v3/settle",
         "auth": "relayauth fed_settle",
+        "side": "peer-hub",
         "request": {"raw": "x402 FacilitatorRequest"},
         "response": {"raw": "x402 SettlementResponse"},
         "reasons": ["source_rate"],
@@ -2110,6 +2237,7 @@
         "method": "GET",
         "path": "/fed/v3/reviews",
         "auth": "relayauth fed_reviews",
+        "side": "peer-hub",
         "response": {
           "fields": [
             {"name": "format", "type": "enum", "req": "must", "values": ["review/2"]},
@@ -2128,6 +2256,7 @@
         "method": "GET",
         "path": "/fed/v3/cards",
         "auth": "relayauth fed_cards",
+        "side": "peer-hub",
         "response": {
           "partial": true,
           "fields": [
@@ -2144,29 +2273,511 @@
         "method": "POST",
         "path": "/fed/v3/clear",
         "auth": "relayauth fed_clear",
+        "side": "peer-hub",
         "request": {"partial": true, "fields": []},
         "response": {"partial": true, "fields": []},
         "reasons": ["not_peer", "source_rate"],
         "owner": "HPP",
         "note": "body of the former /federation/clear"
+      },
+      {
+        "method": "GET",
+        "path": "/v4/push",
+        "auth": "relayauth push in each sub frame (no X-ANet-AID/TS/Seq/Sig on the upgrade)",
+        "side": "signed",
+        "request": {"raw": "WebSocket upgrade (RFC 6455), Sec-WebSocket-Protocol: anet.push.v4, X-ANet-Wire: 4, User-Agent: anet/<version>, no cookies; frames in ws_frames.push"},
+        "response": {"raw": "101 with the same subprotocol; otherwise a wire-3 error body (426 without an upgrade)"},
+        "reasons": ["wire_too_old", "wire_too_new", "rate_limited", "overloaded"],
+        "owner": "CORE",
+        "note": "served on the hub's TLS listener (8443) and through nginx 443; the preimage of sub is PreimageV2(push, aid, pinned hub AID, ts, GET, /v4/push, nonce || 0x00 || authority) (connectivity v2 §3.1)"
+      },
+      {
+        "method": "GET",
+        "path": "/v4/watch",
+        "auth": "none (anonymous side)",
+        "side": "anonymous",
+        "request": {"raw": "WebSocket upgrade, Sec-WebSocket-Protocol: anet.watch.v4, X-ANet-Wire: 4, made by the anonymous-side client; frames in ws_frames.watch"},
+        "response": {"raw": "101 with the same subprotocol; otherwise a wire-3 error body"},
+        "reasons": ["identity_headers_not_allowed", "wire_too_old", "wire_too_new", "rate_limited", "overloaded"],
+        "owner": "DLV",
+        "note": "one connection watches the versions of one row at one hub (1-64 items, one via_hub), at most 15 minutes (connectivity v2 §3.2)"
+      },
+      {
+        "method": "POST",
+        "path": "/v4/mailbox/standby",
+        "auth": "relayauth standby, signer = aid",
+        "side": "signed",
+        "request": {
+          "strict": true,
+          "fields": [
+            {"name": "aid", "type": "string", "req": "must", "note": "equals X-ANet-AID"},
+            {"name": "kel", "type": "b64url", "req": "must", "note": "MarshalKEL; must equal or extend the stored KEL"},
+            {"name": "keys", "type": "b64url", "req": "must", "note": "SignedEncKeySet"},
+            {"name": "notice", "type": "b64url", "req": "must", "note": "NoticeWire of the witness, at most 6 h old, about the tip of kel"},
+            {"name": "prev_seq", "type": "uint", "req": "must"}
+          ]
+        },
+        "response": {
+          "fields": [
+            {"name": "status", "type": "enum", "req": "must", "values": ["standby"]},
+            {"name": "witness", "type": "string", "req": "must", "note": "home hub AID"},
+            {"name": "exp", "type": "uint", "req": "must", "note": "unix ms; the row and its mailbox end with the UTC day exp_day (the day of the notice hour + 30, rev 3)"}
+          ]
+        },
+        "reasons": ["rate_limited", "too_large", "bad_request", "unauthorized", "kel_invalid", "aid_deactivated", "kel_rollback", "standby_is_witness", "standby_witness_not_member", "standby_notice_invalid", "standby_full", "keys_rollback"],
+        "owner": "CORE",
+        "note": "wire 4; checks 1-7 of connectivity v2 §3.3.6, in order"
+      },
+      {
+        "method": "POST",
+        "path": "/v4/mailbox/standby:leave",
+        "auth": "relayauth standby_leave",
+        "side": "signed",
+        "request": {"strict": true, "fields": []},
+        "response": {
+          "fields": [
+            {"name": "status", "type": "enum", "req": "must", "values": ["left"]},
+            {"name": "pending", "type": "uint", "req": "must", "note": "rows deleted with the mailbox"}
+          ]
+        },
+        "reasons": ["unauthorized", "unknown_aid"],
+        "owner": "CORE",
+        "note": "the body is the empty object {}"
+      },
+      {
+        "method": "POST",
+        "path": "/fed/v4/standby:bucket",
+        "auth": "relayauth fed_standby_bucket, roster peer hubs only",
+        "side": "peer-hub",
+        "request": {
+          "strict": true,
+          "fields": [
+            {"name": "prefix", "type": "b64url", "req": "must"},
+            {"name": "bits", "type": "uint", "req": "must"},
+            {"name": "cursor", "type": "b64url", "req": "may"}
+          ]
+        },
+        "response": {
+          "fields": [
+            {
+              "name": "entries",
+              "type": "array",
+              "req": "must",
+              "fields": [
+                {"name": "hash", "type": "b64url", "req": "must", "note": "directory hash (L9)"},
+                {"name": "kel", "type": "b64url", "req": "must"},
+                {"name": "keys", "type": "b64url", "req": "must"}
+              ]
+            },
+            {"name": "next", "type": "b64url", "req": "may"}
+          ]
+        },
+        "reasons": ["not_peer", "bucket_too_narrow", "source_rate"],
+        "owner": "CORE",
+        "note": "the rules of /directory:bucket; standby AIDs of this hub only, never merged into a public directory answer (SR-10)"
+      },
+      {
+        "method": "GET",
+        "path": "/v4/hubs",
+        "auth": "none (anonymous side); served by every roster hub",
+        "side": "anonymous",
+        "request": {"raw": "optional query since=<roster seq>"},
+        "response": {
+          "fields": [
+            {"name": "roster", "type": "b64url", "req": "must", "note": "the roster bytes exactly as signed"},
+            {"name": "sig", "type": "b64url", "req": "must"},
+            {
+              "name": "records",
+              "type": "array",
+              "req": "must",
+              "fields": [
+                {"name": "record", "type": "b64url", "req": "must"},
+                {"name": "sig", "type": "b64url", "req": "must"},
+                {"name": "kel", "type": "b64url", "req": "must", "note": "the hub's KEL (MarshalKEL)"}
+              ]
+            },
+            {
+              "name": "chain",
+              "type": "array",
+              "req": "may",
+              "note": "only with since: the rosters that changed the federation key since that seq, at most 8, oldest first",
+              "fields": [
+                {"name": "roster", "type": "b64url", "req": "must"},
+                {"name": "sig", "type": "b64url", "req": "must"}
+              ]
+            }
+          ]
+        },
+        "owner": "CORE",
+        "note": "Cache-Control: max-age=300; each record at most 2 h old"
+      },
+      {
+        "method": "GET",
+        "path": "/v4/hub/record",
+        "auth": "none",
+        "side": "anonymous",
+        "response": {
+          "fields": [
+            {"name": "record", "type": "b64url", "req": "must"},
+            {"name": "sig", "type": "b64url", "req": "must"},
+            {"name": "kel", "type": "b64url", "req": "must"}
+          ]
+        },
+        "owner": "CORE"
+      },
+      {
+        "method": "GET",
+        "path": "/v4/relays",
+        "auth": "none",
+        "side": "anonymous",
+        "response": {
+          "fields": [
+            {
+              "name": "relays",
+              "type": "array",
+              "req": "must",
+              "fields": [
+                {"name": "hub", "type": "string", "req": "must", "note": "hub AID"},
+                {"name": "url", "type": "string", "req": "must"},
+                {"name": "qad_port", "type": "uint", "req": "may"},
+                {"name": "region", "type": "string", "req": "must"},
+                {"name": "state", "type": "enum", "req": "must", "values": ["up", "down"]}
+              ]
+            }
+          ]
+        },
+        "owner": "CORE",
+        "note": "a convenience view of /v4/hubs"
+      },
+      {
+        "method": "GET",
+        "path": "/fed/v4/roster",
+        "auth": "relayauth fed_roster, roster peer hubs only",
+        "side": "peer-hub",
+        "response": {"raw": "as GET /v4/hubs"},
+        "reasons": ["not_peer"],
+        "owner": "CORE",
+        "note": "gossip every 10 minutes"
+      },
+      {
+        "method": "POST",
+        "path": "/fed/v4/peer-admit",
+        "auth": "relayauth fed_peer_admit, roster peer hubs only",
+        "side": "peer-hub",
+        "request": {
+          "strict": true,
+          "fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "req": "must",
+              "note": "1-1000 items",
+              "fields": [
+                {"name": "endpoint", "type": "b64url", "req": "must", "note": "32 bytes"},
+                {"name": "exp", "type": "uint", "req": "must", "note": "unix ms on a full hour (rev 3); 0 = withdraw this origin's row"}
+              ]
+            },
+            {
+              "name": "full",
+              "type": "object",
+              "req": "may",
+              "note": "(rev 3) only in a complete set: the receiver marks each row of this origin with id and, on last, deletes every row of the origin not marked with it; a request without full is a delta",
+              "fields": [
+                {"name": "id", "type": "b64url", "req": "must", "note": "16 random bytes, one per set"},
+                {"name": "last", "type": "bool", "req": "must"}
+              ]
+            }
+          ]
+        },
+        "response": {"fields": [{"name": "stored", "type": "uint", "req": "must"}]},
+        "reasons": ["not_peer", "not_roster_hub", "source_rate", "bad_request"],
+        "owner": "SS",
+        "note": "rows with origin hub:<caller AID>; no AID crosses hubs (SSR-P6); at most 100,000 active rows per source hub"
+      },
+      {
+        "method": "POST",
+        "path": "/fed/v4/peer-ban",
+        "auth": "relayauth fed_peer_ban, roster peer hubs only",
+        "side": "peer-hub",
+        "request": {
+          "strict": true,
+          "fields": [
+            {
+              "name": "items",
+              "type": "array",
+              "req": "must",
+              "note": "1-1000 items",
+              "fields": [
+                {"name": "endpoint", "type": "b64url", "req": "must", "note": "32 bytes"},
+                {"name": "until", "type": "uint", "req": "must", "note": "unix ms; at most now + 90 days honoured"}
+              ]
+            }
+          ]
+        },
+        "response": {"fields": [{"name": "stored", "type": "uint", "req": "must"}]},
+        "reasons": ["not_peer", "not_roster_hub", "source_rate", "bad_request"],
+        "owner": "SS",
+        "note": "(rev 3, N-1) an advisory report: the receiver stores it in peer_ban_report (until capped at 30 days, at most 1,000 active reports per reporting hub) and changes neither its bans nor its admissions; its operator adopts a report explicitly"
+      },
+      {
+        "method": "GET",
+        "path": "/fed/v4/events",
+        "auth": "relayauth fed_events on the upgrade (GET, /fed/v4/events, empty body; hubAID = the peer)",
+        "side": "peer-hub",
+        "request": {"raw": "WebSocket upgrade; frames in ws_frames.fed_events"},
+        "reasons": ["not_peer", "unauthorized"],
+        "owner": "DLV",
+        "note": "one connection to each peer; the peer sends gone for rows that came from the connected hub by /fed/v3/forward"
+      },
+      {
+        "method": "POST",
+        "path": "/v4/peer/tokens",
+        "auth": "relayauth peer_token, signer = an AID with a mailbox here (home, or standby with a fresh notice)",
+        "side": "signed",
+        "request": {
+          "strict": true,
+          "fields": [
+            {"name": "kid", "type": "uint", "req": "must", "note": "the current week: floor(unix ms / 604800000)"},
+            {"name": "blinded", "type": "array", "req": "must", "note": "1-4 b64url ristretto255 elements of 32 bytes, none the identity"}
+          ]
+        },
+        "response": {
+          "fields": [
+            {"name": "kid", "type": "uint", "req": "must"},
+            {"name": "evaluated", "type": "array", "req": "must", "note": "b64url ristretto255 elements of 32 bytes, in the order of blinded"},
+            {"name": "proof", "type": "b64url", "req": "must", "note": "64 bytes: c || s of the RFC 9497 batched DLEQ proof under the record's tokens pub"}
+          ]
+        },
+        "reasons": ["unauthorized", "standby_notice_stale", "issuance_banned", "token_kid", "bad_request", "token_quota"],
+        "owner": "SS",
+        "note": "RFC 9497 VOPRF ristretto255-SHA512, mode 0x01; 4 tokens per AID per hub per week (connectivity v2 §4.3.2)"
+      },
+      {
+        "method": "POST",
+        "path": "/v4/peer/admit",
+        "auth": "none (anonymous side); the token and the proof of possession (anet-peer-admit/1) authenticate",
+        "side": "anonymous",
+        "request": {
+          "strict": true,
+          "fields": [
+            {"name": "endpoint", "type": "b64url", "req": "must", "note": "32-byte endpoint ID, not of small order"},
+            {"name": "ts", "type": "uint", "req": "must", "note": "unix ms, within 5 minutes of the hub's clock"},
+            {"name": "kid", "type": "uint", "req": "must", "note": "the current or the previous week"},
+            {"name": "nonce", "type": "b64url", "req": "must", "note": "32 bytes"},
+            {"name": "out", "type": "b64url", "req": "must", "note": "64-byte VOPRF output"},
+            {"name": "pop", "type": "b64url", "req": "must", "note": "64-byte Ed25519 signature by the endpoint key"}
+          ]
+        },
+        "response": {
+          "fields": [
+            {"name": "admitted", "type": "bool", "req": "must"},
+            {"name": "exp", "type": "uint", "req": "must", "note": "unix ms, now + 7 days"}
+          ]
+        },
+        "reasons": ["identity_headers_not_allowed", "rate_limited", "bad_request", "ts_stale", "token_kid", "token_spent", "pop_invalid", "token_invalid", "endpoint_banned"],
+        "owner": "SS",
+        "note": "checks in the order of the codes; the admission row records no AID (D11)"
+      },
+      {
+        "method": "POST",
+        "path": "/v4/peer/withdraw",
+        "auth": "none (anonymous side); the proof of possession (anet-peer-withdraw/1) authenticates",
+        "side": "anonymous",
+        "request": {
+          "strict": true,
+          "fields": [
+            {"name": "endpoint", "type": "b64url", "req": "must", "note": "32 bytes"},
+            {"name": "ts", "type": "uint", "req": "must", "note": "unix ms, within 5 minutes; deletes the local row only if its admitted_at is lower"},
+            {"name": "pop", "type": "b64url", "req": "must", "note": "64 bytes"}
+          ]
+        },
+        "response": {"fields": [{"name": "admitted", "type": "bool", "req": "must", "note": "false"}]},
+        "reasons": ["identity_headers_not_allowed", "rate_limited", "bad_request", "ts_stale", "pop_invalid"],
+        "owner": "SS"
       }
     ],
     "removed": ["/fed/v1/*", "/fed/v2/* (with /fed/v2/keys/{aid})", "/federation/clear (moved to /fed/v3/clear)", "POST /agents/keys:lookup", "POST /agents/kel:lookup", "POST /a2a/v1/agents/card:lookup", "POST/GET /agents/{aid}/p2p", "GET /p2p/peers", "GET /agents/{aid}/card (ADP card)", "GET /x402/resource/{aid}/{capability} (410 tombstone)", "the federation fallback of GET /agents/{aid}/keys", "request fields: /register invite, pricing, card; /profile pricing; /relay/send to_aid and base64 body; /relay/ack ids; /relay/send response id and warning"]
   },
-  "p2p": {
-    "version": 3,
-    "frames": [
-      {"op": "hello", "dir": "both", "fields": ["v", "self"]},
-      {"op": "send", "dir": "daemon -> local anetpeer", "fields": ["v", "id", "to", "envelope", "addr"], "note": "addr from the p2p field of a contact-class grant"},
-      {"op": "send", "dir": "anetpeer -> remote anetpeer", "fields": ["v", "id", "to", "envelope"]},
-      {"op": "send answer", "dir": "remote anetpeer -> anetpeer; anetpeer -> daemon", "fields": ["v", "id"], "may": ["dack", "error"], "note": "dack is 107 characters; error only goes to logs"},
-      {"op": "recv", "dir": "anetpeer -> local daemon", "fields": ["v", "id", "envelope"]},
-      {"op": "ack", "dir": "daemon -> anetpeer", "fields": ["v", "id"], "may": ["dack"]},
-      {"op": "nack", "dir": "daemon -> anetpeer", "fields": ["v", "id", "error"]},
-      {"op": "error", "dir": "either", "fields": ["v"], "may": ["id", "error"]}
-    ],
-    "removed": ["reach frame", "reachable", "not_delivered"]
-  },
+  "ws_frames": [
+    {
+      "channel": "push",
+      "path": "/v4/push",
+      "subprotocol": "anet.push.v4",
+      "auth": "relayauth push per sub frame",
+      "max_bytes": {"hub": 4194304, "node": 1048576},
+      "frames": [
+        {"t": "hello", "dir": "hub", "fields": [
+          {"name": "v", "type": "uint", "req": "must", "values": ["4"]},
+          {"name": "hub", "type": "aid", "req": "must", "note": "must equal the AID the node pinned for the dialled hub, else close 4400 without signing (SR-1)"},
+          {"name": "nonce", "type": "b64url", "size": 32, "req": "must", "note": "fresh per connection; in the sub preimage"},
+          {"name": "ts", "type": "uint", "req": "must", "note": "unix ms"},
+          {"name": "inline_max", "type": "uint", "req": "must", "note": "bytes, 262144"},
+          {"name": "hb", "type": "uint", "req": "must", "note": "ping interval in s, 25"},
+          {"name": "roster_seq", "type": "uint", "req": "must", "note": "seq of the roster the hub holds, 0 for none"}
+        ], "note": "first frame, once"},
+        {"t": "sub_ok", "dir": "hub", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "pending", "type": "uint", "req": "must", "note": "rows with id > after"},
+          {"name": "notice", "type": "b64url", "max": 1024, "req": "may", "note": "NoticeWire, at most seal.MaxNoticeBytes"},
+          {"name": "notice_error", "type": "enum", "req": "may", "values": ["quarantine", "not_admitted", "not_witness"], "note": "as key_state_notice_error of /relay/poll"}
+        ]},
+        {"t": "sub_err", "dir": "hub", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "reason", "type": "reason", "req": "must"},
+          {"name": "retry_after", "type": "uint", "req": "may", "note": "seconds"}
+        ]},
+        {"t": "mail", "dir": "hub", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "items", "type": "array", "min": 1, "max": 100, "req": "must", "fields": [
+            {"name": "id", "type": "uint", "req": "must"},
+            {"name": "at", "type": "uint", "req": "must", "note": "accepted_at, unix ms"},
+            {"name": "size", "type": "uint", "req": "must"},
+            {"name": "env", "type": "b64url", "req": "may", "note": "present iff size <= inline_max"}
+          ]},
+          {"name": "more", "type": "bool", "req": "must"}
+        ], "note": "ascending id per (connection, AID)"},
+        {"t": "acked", "dir": "hub", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "ref", "type": "uint", "req": "must"},
+          {"name": "acked", "type": "uint", "req": "must"},
+          {"name": "stored", "type": "uint", "req": "must"}
+        ]},
+        {"t": "notice", "dir": "hub", "one_of": ["notice", "notice_error"], "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "notice", "type": "b64url", "max": 1024, "req": "may"},
+          {"name": "notice_error", "type": "enum", "req": "may", "values": ["quarantine", "not_admitted", "not_witness"], "note": "as key_state_notice_error of /relay/poll"}
+        ], "note": "exactly one of notice and notice_error"},
+        {"t": "moved", "dir": "hub", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"}
+        ], "note": "a newer connection subscribed aid"},
+        {"t": "bye", "dir": "hub", "fields": [
+          {"name": "reason", "type": "reason", "req": "must"},
+          {"name": "retry_after", "type": "uint", "req": "may"}
+        ]},
+        {"t": "err", "dir": "hub", "fields": [
+          {"name": "reason", "type": "reason", "req": "must"},
+          {"name": "ref", "type": "uint", "req": "may"},
+          {"name": "aid", "type": "aid", "req": "may"},
+          {"name": "item", "type": "uint", "req": "may"}
+        ], "note": "the connection stays open unless the reason is bad_frame"},
+        {"t": "sub", "dir": "node", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "seq", "type": "uint", "req": "must", "note": "key_state_seq"},
+          {"name": "ts", "type": "uint", "req": "must"},
+          {"name": "authority", "type": "string", "max": 255, "req": "must", "note": "lowercase host of the dialled URL, :port unless 443 (relayauth.Authority)"},
+          {"name": "sig", "type": "b64url", "size": 64, "req": "must", "note": "86 characters"},
+          {"name": "after", "type": "uint", "req": "must", "note": "cursor, 0 = from the head"}
+        ]},
+        {"t": "unsub", "dir": "node", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"}
+        ]},
+        {"t": "ack", "dir": "node", "fields": [
+          {"name": "ref", "type": "uint", "req": "must"},
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "items", "type": "array", "min": 1, "max": 1000, "req": "must", "together": ["handle", "dack"], "fields": [
+            {"name": "id", "type": "uint", "req": "must"},
+            {"name": "handle", "type": "b64url", "size": 16, "req": "may"},
+            {"name": "dack", "type": "b64url", "size": 80, "req": "may"}
+          ]}
+        ], "note": "the semantics of POST /relay/ack; handle and dack both or neither"},
+        {"t": "defer", "dir": "node", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "ids", "type": "array", "of": "uint", "min": 1, "max": 1000, "req": "must"}
+        ]},
+        {"t": "redo", "dir": "node", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"},
+          {"name": "after", "type": "uint", "req": "must"}
+        ]},
+        {"t": "notice_req", "dir": "node", "fields": [
+          {"name": "aid", "type": "aid", "req": "must"}
+        ]}
+      ],
+      "close": [
+        {"code": 1000, "note": "normal close by the node"},
+        {"code": 4000, "note": "normal close by the hub, after bye"},
+        {"code": 4400, "note": "bad frame"},
+        {"code": 4401, "note": "every subscription failed, or no valid sub within 10 s of hello"},
+        {"code": 4408, "note": "silence beyond 60 s"},
+        {"code": 4429, "note": "rate limited"},
+        {"code": 4503, "note": "overloaded or shutting down"},
+        {"code": 1009, "note": "frame above the size limit of its direction"}
+      ],
+      "reasons": ["bad_frame", "unauthorized", "ts_stale", "replayed", "unknown_aid", "bad_authority", "sub_limit", "not_subscribed", "overloaded", "shutdown", "rate_limited", "bad_ack_item"],
+      "owner": "CORE",
+      "note": "one WebSocket text message per frame, one JSON object with member t; strict: an unknown or duplicate member, a missing required member, a wrong type, a non-integer or a number above 2^53-1, or U+0000 in a string is bad_frame (CORE-E7); binary values base64url without padding, strict (CORE-E5)"
+    },
+    {
+      "channel": "watch",
+      "path": "/v4/watch",
+      "subprotocol": "anet.watch.v4",
+      "auth": "none (anonymous side; identity headers refused)",
+      "max_bytes": {"hub": 65536, "node": 65536},
+      "frames": [
+        {"t": "hello", "dir": "hub", "fields": [
+          {"name": "v", "type": "uint", "req": "must", "values": ["4"]},
+          {"name": "hub", "type": "aid", "req": "must"}
+        ]},
+        {"t": "watch", "dir": "node", "fields": [
+          {"name": "items", "type": "array", "min": 1, "max": 64, "req": "must", "fields": [
+            {"name": "rid", "type": "b64url", "size": 16, "req": "must"},
+            {"name": "handle", "type": "b64url", "size": 16, "req": "must"}
+          ]},
+          {"name": "via_hub", "type": "aid", "req": "may"}
+        ], "note": "exactly once: the versions of one row queued at one hub"},
+        {"t": "status", "dir": "hub", "fields": [
+          {"name": "items", "type": "array", "min": 1, "max": 64, "req": "must", "fields": [
+            {"name": "rid", "type": "b64url", "size": 16, "req": "must"},
+            {"name": "state", "type": "enum", "req": "must", "values": ["queued", "done", "unknown"]},
+            {"name": "dack", "type": "b64url", "size": 80, "req": "may"}
+          ]}
+        ], "note": "a pushed status never shortens the stored dack's lifetime (SR-16)"},
+        {"t": "got", "dir": "node", "fields": [
+          {"name": "rids", "type": "array", "of": "b64url16", "min": 1, "max": 64, "req": "must"}
+        ], "note": "after the node processed done items; the hub then cuts the stored dack to DAckFetchedTTL"},
+        {"t": "err", "dir": "hub", "fields": [
+          {"name": "reason", "type": "reason", "req": "must"},
+          {"name": "ref", "type": "uint", "req": "may"},
+          {"name": "aid", "type": "aid", "req": "may"},
+          {"name": "item", "type": "uint", "req": "may"}
+        ]}
+      ],
+      "close": [
+        {"code": 1000, "note": "normal close by the node"},
+        {"code": 4000, "note": "normal close by the hub: every item final and every done confirmed by got, or the hub-side lifetime ended"},
+        {"code": 4400, "note": "bad frame"},
+        {"code": 4401, "note": "no watch frame within 10 s of hello"},
+        {"code": 4408, "note": "silence beyond 60 s"},
+        {"code": 4429, "note": "rate limited"},
+        {"code": 4503, "note": "overloaded or shutting down"},
+        {"code": 1009, "note": "frame above the size limit"}
+      ],
+      "reasons": ["bad_frame", "bad_status_query", "rate_limited", "overloaded", "shutdown"],
+      "owner": "DLV",
+      "note": "the strictness of push; one row per connection; nothing logged or kept after close (DLV-W-17)"
+    },
+    {
+      "channel": "fed_events",
+      "path": "/fed/v4/events",
+      "auth": "relayauth fed_events on the upgrade",
+      "max_bytes": {"hub": 65536, "peer": 65536},
+      "frames": [
+        {"t": "gone", "dir": "peer", "fields": [
+          {"name": "rids", "type": "array", "of": "b64url16", "min": 1, "max": 256, "req": "must"}
+        ], "note": "rows that came from the connected hub by /fed/v3/forward and left the mailbox (ack or expiry); no handle, no dack"},
+        {"t": "err", "dir": "both", "fields": [
+          {"name": "reason", "type": "reason", "req": "must"}
+        ]}
+      ],
+      "close": [
+        {"code": 1000, "note": "normal close"},
+        {"code": 4400, "note": "bad frame"},
+        {"code": 4408, "note": "silence beyond 60 s"}
+      ],
+      "reasons": ["bad_frame"],
+      "owner": "DLV",
+      "note": "pings every 25 s; reconnect as the push channel"
+    }
+  ],
   "control": [
     {
       "route": "error body",
@@ -2564,6 +3175,26 @@
       {"code": "review_exists", "http": 409, "class": "payment"},
       {"code": "requester_commit_mismatch", "http": 400, "class": "payment"},
       {"code": "receipt_not_reviewable", "http": 400, "class": "payment"},
+      {"code": "bad_frame", "http": 400, "class": "push", "note": "push, watch or fed-events frame failed strict decoding; the connection is closed with 4400"},
+      {"code": "bad_authority", "http": 403, "class": "push", "note": "sub names an authority that is not one of this hub's (SR-1)"},
+      {"code": "sub_limit", "http": 429, "class": "push", "note": "64 subscriptions on one push connection"},
+      {"code": "not_subscribed", "http": 400, "class": "push", "note": "ack, defer, redo or notice_req for an AID the connection does not carry"},
+      {"code": "overloaded", "http": 503, "class": "push", "note": "the hub sheds connections; carries retry_after or Retry-After"},
+      {"code": "shutdown", "http": 503, "class": "push", "note": "the hub is stopping (bye)"},
+      {"code": "not_witness", "http": 403, "class": "push", "note": "notice_error at a hub that is not the AID's witness (a standby)"},
+      {"code": "standby_is_witness", "http": 409, "class": "standby", "note": "the KEL's witness is this hub: it takes /register"},
+      {"code": "standby_witness_not_member", "http": 403, "class": "standby", "note": "the KEL's witness is not a roster hub with role mailbox"},
+      {"code": "standby_full", "http": 507, "class": "standby", "note": "200,000 standby rows at this hub"},
+      {"code": "standby_notice_invalid", "http": 403, "class": "standby", "note": "the witness notice does not verify, is not about the submitted KEL's tip, or is over 6 h old (SR-2)"},
+      {"code": "standby_notice_stale", "http": 403, "class": "standby", "note": "on POST /agents/{aid}/keys and /v4/peer/tokens only (rev 3): a standby AID whose last witness notice is over 7 days old; poll, ack, sub and revoke stay open so queued mail drains"},
+      {"code": "not_roster_hub", "http": 403, "class": "federation", "note": "the caller is not a hub of the current roster"},
+      {"code": "token_quota", "http": 429, "class": "token", "note": "4 tokens per AID per hub per week; carries retry_after (seconds to the next week)"},
+      {"code": "token_kid", "http": 400, "class": "token", "note": "kid is not the current week (issuance) or the current or previous week (redemption)"},
+      {"code": "token_invalid", "http": 403, "class": "token", "note": "VerifyFinalize refuses the token output"},
+      {"code": "token_spent", "http": 409, "class": "token", "note": "(kid, nonce) was redeemed before"},
+      {"code": "pop_invalid", "http": 403, "class": "token", "note": "the proof of possession of the endpoint key does not verify"},
+      {"code": "endpoint_banned", "http": 403, "class": "token", "note": "the endpoint is banned at this hub"},
+      {"code": "issuance_banned", "http": 403, "class": "token", "note": "the AID obtains no tokens at this hub"},
       {"code": "review_window_closed", "http": 400, "class": "payment"}
     ],
     "note": [
@@ -2903,7 +3534,17 @@
     {"value": "anet/", "class": "name", "status": "active", "note": "User-Agent prefix of every daemon request to its hub: anet/<version>, the same on the signed and the anonymous side (sealed-sender SSR-D25)"},
     {"value": "anet.reply", "class": "artifact-id", "status": "active", "note": "A2A artifact id of a text task's reply"},
     {"value": "anet.result", "class": "artifact-id", "status": "active", "note": "A2A artifact id of a capability call's deliverable"},
-    {"value": "anet-wire-registry/1", "class": "json-format", "status": "active", "note": "format of this register"}
+    {"value": "anet-wire-registry/1", "class": "json-format", "status": "active", "note": "format of this register"},
+    {"value": "anet-roster/1", "class": "label", "status": "active", "note": "roster format (member format) and signing label: sig = Ed25519(federation key, \"anet-roster/1\" || 0x00 || SHA-256(roster bytes)) (§3.4.2, ROSTER-1)"},
+    {"value": "anet-hub-record/1", "class": "label", "status": "active", "note": "hub record format and signing label: sig = Ed25519(hub's current KEL key, \"anet-hub-record/1\" || 0x00 || SHA-256(record bytes)) (§3.4.3, HUBREC-1)"},
+    {"value": "anet.push.v4", "class": "subprotocol", "status": "active", "note": "Sec-WebSocket-Protocol of GET /v4/push"},
+    {"value": "anet.watch.v4", "class": "subprotocol", "status": "active", "note": "Sec-WebSocket-Protocol of GET /v4/watch"},
+    {"value": "anet/1", "class": "alpn", "status": "active", "note": "QUIC ALPN of the peer link (§4.1.7)"},
+    {"value": "anet/1 sni", "class": "label", "status": "active", "note": "SNI knock (F7, rev 3): base32hex lowercase unpadded (HMAC-SHA256(key = responder endpoint ID, \"anet/1 sni\" || 0x00 || decimal(floor(unix s / 3600)) || 0x00 || SHA-256(key_share extension_data of the ClientHello)))[:26] + \".anet.invalid\" (KNOCK-1)"},
+    {"value": "anet-peer-token/1", "class": "label", "status": "active", "note": "token key seed = HMAC-SHA256(master, \"anet-peer-token/1\" || 0x00 || decimal(kid)); DeriveKeyPair info; token input = \"anet-peer-token/1\" || 0x00 || nonce (§4.3.2, TOKEN-1)"},
+    {"value": "anet-peer-admit/1", "class": "label", "status": "active", "note": "proof of possession for /v4/peer/admit: Ed25519(endpoint key, \"anet-peer-admit/1\" || 0x00 || hubAID || 0x00 || decimal(ts) || 0x00 || endpoint || nonce) (PEERADMIT-1)"},
+    {"value": "anet-peer-withdraw/1", "class": "label", "status": "active", "note": "proof of possession for /v4/peer/withdraw: Ed25519(endpoint key, \"anet-peer-withdraw/1\" || 0x00 || hubAID || 0x00 || decimal(ts) || 0x00 || endpoint) (PEERWITHDRAW-1)"},
+    {"value": "anet-node/1", "class": "json-format", "status": "active", "note": "format of <home>/node/node.json (§3.5.3)"}
   ],
   "exempt": [
     {"class": "prose", "match": "regexp", "value": "[\\s%]", "note": "log lines, messages and format strings (they hold a space or a verb)"},

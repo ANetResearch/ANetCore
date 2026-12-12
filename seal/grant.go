@@ -9,6 +9,7 @@ import (
 
 	"github.com/ANetResearch/ANetCore/coredet"
 	"github.com/ANetResearch/ANetCore/identity"
+	"github.com/fxamacker/cbor/v2"
 )
 
 // Grant is inner key 14 (core §2.3): a capability the sender of a message
@@ -21,6 +22,11 @@ import (
 // or false value: a key's presence is what the placement rules of CheckGrant
 // judge.
 //
+// Key 5 (p2p, a host:port) is retired in wire 4 (connectivity v2 §4.2.1,
+// SR-23): it is never written, and Grant has no field for it. A decoder still
+// type-checks a received key 5 and enforces its placement rule, then ignores
+// the value, so a grant from a 0.3.x issuer still yields its capability.
+//
 //anet:wire Grant
 type Grant struct {
 	Cap        Cap    `cbor:"1,keyasint"` // the capability, as outer key 7 carries it
@@ -29,13 +35,30 @@ type Grant struct {
 	// IX present makes a one-shot capability: it delivers only messages of
 	// this interaction (equal to the inner ix of the message that carried it).
 	IX *string `cbor:"4,keyasint,omitempty"`
-	// P2P is the issuer's direct address host:port; only in a contact peer
-	// capability (class contact, no ix). The daemon's dial filter judges the
-	// address.
-	P2P *string `cbor:"5,keyasint,omitempty"`
 	// Pay true says the issuer prices some capability; only in a peer
 	// capability (no ix).
 	Pay *bool `cbor:"6,keyasint,omitempty"`
+	// Peer is the issuer's PeerCred (key 7); only in a contact peer capability
+	// (class contact, no ix).
+	Peer *PeerCred `cbor:"7,keyasint,omitempty"`
+	// Mbox is key 8: the AIDs of 0-2 standby hubs of the issuer, distinct,
+	// none equal to Home. Entries only in a contact peer capability (class
+	// contact, no ix, SR-21); every other grant a wire-4 issuer writes to a peer
+	// past the learned-capability gate carries the empty array, which states
+	// that the issuer parses keys 7 and 8 (SR-4). Use MboxList to build it: a
+	// pointer to an empty list is the empty array, a nil pointer is no key 8.
+	Mbox *[]string `cbor:"8,keyasint,omitempty"`
+}
+
+// MaxMboxEntries bounds Grant key 8 (connectivity v2 §4.2.1).
+const MaxMboxEntries = 2
+
+// MboxList returns a Grant.Mbox value holding a copy of aids: with no
+// arguments, the empty array (key 8 present, no entries).
+func MboxList(aids ...string) *[]string {
+	l := make([]string, len(aids))
+	copy(l, aids)
+	return &l
 }
 
 // HolderKey returns the holder's Ed25519 private key, the key SignAccess
@@ -64,41 +87,44 @@ func rawBool(m fieldMap, k uint64) (bool, error) {
 }
 
 // decodeGrant is the strict decode of a Grant (step 1 of SSR-W7): a map with
-// no key but 1-6 (no extension range, CORE-E3); key 1 a well-formed Cap
+// no key but 1-8 (no extension range, CORE-E3); key 1 a well-formed Cap
 // (decodeCap); key 2 an ed25519.SeedSize-byte string; key 3 an AID
 // (identity.ValidAID: it becomes the X-ANet-Home header, so it must be the one
-// spelling of an AID and cannot hold U+0000, CORE-E9); key 4 text; key 5 text
-// that is a direct address (checkP2PAddr); key 6 a boolean. Keys 4-6 are
-// optional. Cap.Body is decoded by decodeCapBody, a step of its own.
-func decodeGrant(raw []byte) (*Grant, error) {
+// spelling of an AID and cannot hold U+0000, CORE-E9); key 4 text; key 5
+// (retired) text that is a direct address (checkP2PAddr); key 6 a boolean;
+// key 7 a PeerCred (decodePeerCred); key 8 an array of 0-2 distinct AIDs, none
+// equal to key 3 (decodeMbox). Keys 4-8 are optional. Cap.Body is decoded by
+// decodeCapBody, a step of its own. p2p reports whether key 5 was present: its
+// value is ignored, its placement still judged (grantPlacement).
+func decodeGrant(raw []byte) (g *Grant, p2p bool, err error) {
 	m, err := decodeFields(raw)
 	if err != nil {
-		return nil, fmt.Errorf("grant: %w", err)
+		return nil, false, fmt.Errorf("grant: %w", err)
 	}
-	if k, ok := firstKeyOutside(m, 1, 6); ok {
-		return nil, fmt.Errorf("grant has key %d", k)
+	if k, ok := firstKeyOutside(m, 1, 8); ok {
+		return nil, false, fmt.Errorf("grant has key %d", k)
 	}
-	var g Grant
+	g = new(Grant)
 	capRaw, ok := m[1]
 	if !ok {
-		return nil, errors.New("grant: field 1 (cap) missing")
+		return nil, false, errors.New("grant: field 1 (cap) missing")
 	}
 	c, err := decodeCap(capRaw)
 	if err != nil {
-		return nil, fmt.Errorf("grant: %w", err)
+		return nil, false, fmt.Errorf("grant: %w", err)
 	}
 	g.Cap = *c
 	if g.HolderSeed, err = rawBytes(m, 2); err != nil {
-		return nil, fmt.Errorf("grant holder_seed: %w", err)
+		return nil, false, fmt.Errorf("grant holder_seed: %w", err)
 	}
 	if len(g.HolderSeed) != ed25519.SeedSize {
-		return nil, fmt.Errorf("grant holder_seed is %d bytes, want %d", len(g.HolderSeed), ed25519.SeedSize)
+		return nil, false, fmt.Errorf("grant holder_seed is %d bytes, want %d", len(g.HolderSeed), ed25519.SeedSize)
 	}
 	if g.Home, err = rawText(m, 3); err != nil {
-		return nil, fmt.Errorf("grant home: %w", err)
+		return nil, false, fmt.Errorf("grant home: %w", err)
 	}
 	if !identity.ValidAID(g.Home) {
-		return nil, errors.New("grant home is not an AID (identity.ValidAID)")
+		return nil, false, errors.New("grant home is not an AID (identity.ValidAID)")
 	}
 	optText := func(k uint64, name string) (*string, error) {
 		if _, ok := m[k]; !ok {
@@ -111,35 +137,89 @@ func decodeGrant(raw []byte) (*Grant, error) {
 		return &v, nil
 	}
 	if g.IX, err = optText(4, "ix"); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if g.P2P, err = optText(5, "p2p"); err != nil {
-		return nil, err
+	p2pAddr, err := optText(5, "p2p")
+	if err != nil {
+		return nil, false, err
 	}
-	if g.P2P != nil {
-		if err := checkP2PAddr(*g.P2P); err != nil {
-			return nil, fmt.Errorf("grant p2p: %w", err)
+	if p2pAddr != nil {
+		if err := checkP2PAddr(*p2pAddr); err != nil {
+			return nil, false, fmt.Errorf("grant p2p: %w", err)
 		}
 	}
 	if _, ok := m[6]; ok {
 		v, err := rawBool(m, 6)
 		if err != nil {
-			return nil, fmt.Errorf("grant pay: %w", err)
+			return nil, false, fmt.Errorf("grant pay: %w", err)
 		}
 		g.Pay = &v
 	}
-	return &g, nil
+	if raw, ok := m[7]; ok {
+		if g.Peer, err = decodePeerCred(raw); err != nil {
+			return nil, false, fmt.Errorf("grant peer: %w", err)
+		}
+	}
+	if raw, ok := m[8]; ok {
+		if g.Mbox, err = decodeMbox(raw, g.Home); err != nil {
+			return nil, false, err
+		}
+	}
+	return g, p2pAddr != nil, nil
 }
 
-// maxP2PAddrLen is the longest Grant key 5 may be (core §2.3): room for a DNS
-// name of 253 bytes, or a bracketed IPv6 literal, a colon and five port digits.
+// decodeMbox decodes Grant key 8: a canonical array of 0-MaxMboxEntries text
+// strings, each an AID (identity.ValidAID), no two equal and none equal to
+// home (key 3).
+func decodeMbox(raw cbor.RawMessage, home string) (*[]string, error) {
+	if len(raw) == 0 || raw[0]>>5 != majorArray {
+		return nil, errors.New("grant mbox (key 8) is not an array")
+	}
+	var items []cbor.RawMessage
+	if err := coredet.Unmarshal(raw, &items); err != nil {
+		return nil, fmt.Errorf("grant mbox: %w", err)
+	}
+	if len(items) > MaxMboxEntries {
+		return nil, fmt.Errorf("grant mbox has %d entries, at most %d", len(items), MaxMboxEntries)
+	}
+	if re, err := coredet.Marshal(items); err != nil || !bytes.Equal(re, raw) {
+		return nil, errors.New("grant mbox is not in its canonical encoding")
+	}
+	out := make([]string, 0, len(items))
+	for i, it := range items {
+		v, err := rawText(fieldMap{0: it}, 0)
+		if err != nil {
+			return nil, fmt.Errorf("grant mbox entry %d is not a text string", i)
+		}
+		if re, err := coredet.Marshal(v); err != nil || !bytes.Equal(re, it) {
+			return nil, fmt.Errorf("grant mbox entry %d is not in its canonical encoding", i)
+		}
+		if !identity.ValidAID(v) {
+			return nil, fmt.Errorf("grant mbox entry %d is not an AID (identity.ValidAID)", i)
+		}
+		if v == home {
+			return nil, fmt.Errorf("grant mbox entry %d is the home hub (key 3)", i)
+		}
+		for _, prev := range out {
+			if prev == v {
+				return nil, fmt.Errorf("grant mbox entry %d repeats an earlier one", i)
+			}
+		}
+		out = append(out, v)
+	}
+	return &out, nil
+}
+
+// maxP2PAddrLen is the longest the retired Grant key 5 may be (core §2.3):
+// room for a DNS name of 253 bytes, or a bracketed IPv6 literal, a colon and
+// five port digits.
 const maxP2PAddrLen = 262
 
-// checkP2PAddr is the rule of Grant key 5 (core §2.3): at most maxP2PAddrLen
-// bytes, a host and a port as net.SplitHostPort splits them (an IPv6 literal
-// in brackets), the host not empty and the port a decimal number 1-65535.
-// Whether the daemon dials the address is its dial filter's decision, not
-// this one's: this only makes sure the value is an address at all.
+// checkP2PAddr is the rule of the retired Grant key 5 (core §2.3), which a
+// decoder still applies so that strict decoding is unchanged (connectivity v2
+// §4.2.1): at most maxP2PAddrLen bytes, a host and a port as net.SplitHostPort
+// splits them (an IPv6 literal in brackets), the host not empty and the port a
+// decimal number 1-65535.
 func checkP2PAddr(a string) error {
 	if len(a) > maxP2PAddrLen {
 		return fmt.Errorf("%d bytes, over %d", len(a), maxP2PAddrLen)
@@ -165,15 +245,10 @@ func checkP2PAddr(a string) error {
 	return nil
 }
 
-// ValidP2PAddr reports whether a may be a Grant's p2p (key 5, core §2.3), so
-// that an issuer can leave out an address the grant could not carry instead
-// of failing to write the grant.
-func ValidP2PAddr(a string) bool { return checkP2PAddr(a) == nil }
-
 // UnmarshalGrant decodes a Grant strictly (step 1 of CheckGrant): a failure
 // is access-invalid with Detail "decode". It does not check the capability.
 func UnmarshalGrant(b []byte) (*Grant, error) {
-	g, err := decodeGrant(b)
+	g, _, err := decodeGrant(b)
 	if err != nil {
 		return nil, failWrap(ReasonAccessInvalid, err, "decode")
 	}
@@ -184,18 +259,23 @@ func UnmarshalGrant(b []byte) (*Grant, error) {
 // refuses (invalid-input) a grant its recipient would ignore whatever the
 // message: one that does not decode, whose Cap.Body is not a well-formed
 // CapBody (checkIssue), whose holder seed is not the key of the capability's
-// holder, or whose p2p or pay is where SSR-W7 rule 8 does not allow it. What
-// depends on the message and the key set (owner, epoch, signature, ix, expiry)
-// is CheckGrant's.
+// holder, whose pay, peer or mbox entries are where SSR-W7 rule 8 does not
+// allow them, or whose PeerCred outlives the capability. What depends on the
+// message and the key set (owner, epoch, signature, ix, expiry, the PeerCred's
+// lifetime from the message time) is CheckGrant's.
 func (g *Grant) Marshal() ([]byte, error) {
 	if g == nil {
 		return nil, fail(ReasonInvalidInput, "nil grant")
 	}
-	b, err := coredet.Marshal(*g)
+	w := *g
+	if w.Mbox != nil && *w.Mbox == nil {
+		w.Mbox = MboxList() // the empty array, never CBOR null
+	}
+	b, err := coredet.Marshal(w)
 	if err != nil {
 		return nil, failWrap(ReasonInvalidInput, err, "encode grant")
 	}
-	d, err := decodeGrant(b)
+	d, p2p, err := decodeGrant(b)
 	if err != nil {
 		return nil, failWrap(ReasonInvalidInput, err, "grant")
 	}
@@ -209,8 +289,11 @@ func (g *Grant) Marshal() ([]byte, error) {
 	if !bytes.Equal(d.HolderKey().Public().(ed25519.PublicKey), body.Holder) {
 		return nil, fail(ReasonInvalidInput, "grant holder_seed is not the key of the capability's holder")
 	}
-	if err := grantPlacement(d, body); err != nil {
+	if err := grantPlacement(d, p2p, body); err != nil {
 		return nil, failWrap(ReasonInvalidInput, err.err, "grant %s", err.step)
+	}
+	if d.Peer != nil && d.Peer.Exp > body.CapExp {
+		return nil, fail(ReasonInvalidInput, "grant peer exp %d is after cap_exp %d", d.Peer.Exp, body.CapExp)
 	}
 	return b, nil
 }
@@ -221,14 +304,24 @@ type stepError struct {
 	err  error
 }
 
-// grantPlacement is rule 8 of SSR-W7: key 5 (p2p) only in a contact
-// capability without key 4, key 6 (pay) only without key 4.
-func grantPlacement(g *Grant, body *CapBody) *stepError {
-	if g.P2P != nil && (body.Class != CapClassContact || g.IX != nil) {
+// grantPlacement is rule 8 of SSR-W7, as wire 4 has it: key 5 (the retired
+// p2p, p2p true when present) and key 7 (peer) only in a contact capability
+// without key 4; key 6 (pay) only without key 4; key 8 (mbox) with entries
+// only in a contact capability without key 4, the empty array anywhere
+// (connectivity v2 §4.2.1, §3.3.5, SR-21).
+func grantPlacement(g *Grant, p2p bool, body *CapBody) *stepError {
+	contactPeer := body.Class == CapClassContact && g.IX == nil
+	if p2p && !contactPeer {
 		return &stepError{"p2p", errors.New("p2p is only for a contact peer capability (class contact, no ix)")}
 	}
 	if g.Pay != nil && g.IX != nil {
 		return &stepError{"pay", errors.New("pay is only for a peer capability (no ix)")}
+	}
+	if g.Peer != nil && !contactPeer {
+		return &stepError{"peer", errors.New("peer is only for a contact peer capability (class contact, no ix)")}
+	}
+	if g.Mbox != nil && len(*g.Mbox) > 0 && !contactPeer {
+		return &stepError{"mbox", errors.New("mbox entries are only for a contact peer capability (class contact, no ix); any other grant carries the empty array")}
 	}
 	return nil
 }
@@ -256,8 +349,13 @@ func grantPlacement(g *Grant, body *CapBody) *stepError {
 //	class   the class is neither contact nor stranger
 //	exp     cap_exp is outside [now - CapExpGraceMS, now + CapExpMaxAheadMS]
 //	ix      key 4 is present and is not inner.IX
-//	p2p     key 5 is present in a stranger capability or with key 4
+//	p2p     key 5 (retired, ignored) is present in a stranger capability or
+//	        with key 4
 //	pay     key 6 is present with key 4
+//	peer    key 7 is present in a stranger capability or with key 4, or its
+//	        exp is after cap_exp or more than PeerCredMaxLifetimeMS after
+//	        inner.TS
+//	mbox    key 8 has entries in a stranger capability or with key 4
 //
 // A failure is never a reason to refuse the message: the receiver ignores the
 // grant, counts grant-invalid and goes on (CORE-K4). A message without key 14
@@ -271,7 +369,7 @@ func CheckGrant(inner *SealedInner, keys *EncKeySet, now uint64) (*Grant, *CapBo
 		return nil, nil, &Error{Reason: ReasonAccessInvalid, Detail: step, Err: err}
 	}
 	// 1. The grant.
-	g, err := decodeGrant(inner.Grant)
+	g, p2p, err := decodeGrant(inner.Grant)
 	if err != nil {
 		return bad("decode", err)
 	}
@@ -312,9 +410,15 @@ func CheckGrant(inner *SealedInner, keys *EncKeySet, now uint64) (*Grant, *CapBo
 	if g.IX != nil && *g.IX != inner.IX {
 		return bad("ix", fmt.Errorf("one-shot for interaction %q, the message is in %q", *g.IX, inner.IX))
 	}
-	// 8. Where p2p and pay may appear.
-	if se := grantPlacement(g, body); se != nil {
+	// 8. Where p2p, pay, peer and mbox entries may appear, and the PeerCred's
+	// lifetime.
+	if se := grantPlacement(g, p2p, body); se != nil {
 		return bad(se.step, se.err)
+	}
+	if g.Peer != nil {
+		if err := checkPeerCredTime(g.Peer, body.CapExp, inner.TS); err != nil {
+			return bad("peer", err)
+		}
 	}
 	return g, body, nil
 }

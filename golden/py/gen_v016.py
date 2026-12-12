@@ -3399,6 +3399,21 @@ def relayauth3_pins() -> list[tuple[str, str]]:
         ("fed_clear", "peer-hub", "POST", "/fed/v3/clear", b'{"receipts":[]}'),
         ("fed_status", "peer-hub", "POST", "/fed/v3/relay-status",
          b'{"items":[{"rid":"' + b"A" * 22 + b'","handle":"' + b"A" * 22 + b'"}]}'),
+        # Wire 4 (connectivity v2, ANetCore v0.17): the push subscription (its body is the hello
+        # nonce, 0x00 and the dialled authority), token issuance, standby mailboxes, and the
+        # /fed/v4 routes.
+        ("push", "agent", "GET", "/v4/push", bytes(range(32)) + b"\x00hub.agentnetwork.org.cn:8443"),
+        ("peer_token", "agent", "POST", "/v4/peer/tokens", b'{"kid":2922,"blinded":["ZnopGLRPQAsQV15NUTB9OBFWsr8bdr4iUAM7qTjYhF8"]}'),
+        ("standby", "agent", "POST", "/v4/mailbox/standby",
+         b'{"aid":"' + a.encode() + b'","kel":"oA","keys":"oA","notice":"oA","prev_seq":0}'),
+        ("standby_leave", "agent", "POST", "/v4/mailbox/standby:leave", b"{}"),
+        ("fed_peer_admit", "peer-hub", "POST", "/fed/v4/peer-admit",
+         b'{"items":[{"endpoint":"RN1OoP6I9wcSLYzVfrjptKNJwIsVr0K3oTNOUC761QQ","exp":1767830400000}]}'),
+        ("fed_peer_ban", "peer-hub", "POST", "/fed/v4/peer-ban",
+         b'{"items":[{"endpoint":"RN1OoP6I9wcSLYzVfrjptKNJwIsVr0K3oTNOUC761QQ","until":1769817600000}]}'),
+        ("fed_standby_bucket", "peer-hub", "POST", "/fed/v4/standby:bucket", b'{"prefix":"8A","bits":4}'),
+        ("fed_roster", "peer-hub", "GET", "/fed/v4/roster", b""),
+        ("fed_events", "peer-hub", "GET", "/fed/v4/events", b""),
     ]
     signer_aid = {"agent": SS_AGENT_AID, "peer-hub": SS_OTHER_HUB_AID}
     out = []

@@ -8,8 +8,9 @@ import (
 
 // Core §2.3: Grant key 3 (home) is an AID (identity.ValidAID) and key 5 (p2p) is host:port of at
 // most 262 bytes with a port from 1 to 65535. Both are checked when the grant is decoded: CheckGrant
-// and UnmarshalGrant refuse at step decode, Marshal refuses to write such a grant. The positives
-// of GRANT-1 still pass (TestGRANT_1) with the vector unchanged.
+// and UnmarshalGrant refuse at step decode, Marshal refuses to write such a grant. Key 5 is retired
+// in wire 4 and never written, but a decoder still type-checks it exactly as before (connectivity v2
+// §4.2.1, SR-23), so these bounds hold unchanged. The positives of GRANT-1 still pass (TestGRANT_1).
 func TestGrantHomeAndP2PBounds(t *testing.T) {
 	long := func(n int) string { // host:port of n bytes, port 4710
 		return strings.Repeat("h", n-len(":4710")) + ":4710"
@@ -59,10 +60,10 @@ func TestGrantHomeAndP2PBounds(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			g := &Grant{Cap: Cap{Body: b, Sig: ed25519.Sign(s.signer, b)}, HolderSeed: s.seed, Home: c.home, P2P: c.p2p}
+			g := &Grant{Cap: Cap{Body: b, Sig: ed25519.Sign(s.signer, b)}, HolderSeed: s.seed, Home: c.home}
 			_, merr := g.Marshal()
-			if c.p2p != nil && c.home == testHomeAID && ValidP2PAddr(*c.p2p) != c.ok {
-				t.Fatalf("ValidP2PAddr(%q) = %v", *c.p2p, !c.ok)
+			if c.p2p != nil && c.home == testHomeAID && (checkP2PAddr(*c.p2p) == nil) != c.ok {
+				t.Fatalf("checkP2PAddr(%q) ok = %v", *c.p2p, !c.ok)
 			}
 			if c.ok {
 				wantStep(t, cerr, "")
@@ -73,8 +74,8 @@ func TestGrantHomeAndP2PBounds(t *testing.T) {
 			}
 			wantStep(t, cerr, "decode")
 			wantStep(t, uerr, "decode")
-			if ReasonOf(merr) != ReasonInvalidInput {
-				t.Fatalf("Marshal: %v, want %s", merr, ReasonInvalidInput)
+			if (c.home != testHomeAID) != (ReasonOf(merr) == ReasonInvalidInput) {
+				t.Fatalf("Marshal: %v (Marshal never writes key 5, so only a bad home refuses it)", merr)
 			}
 		})
 	}

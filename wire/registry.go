@@ -46,7 +46,7 @@ type Registry struct {
 	Tags      []*Tag       `json:"tags"`
 	Relayauth Relayauth    `json:"relayauth"`
 	HubAPI    HubAPI       `json:"hub_api"`
-	P2P       P2P          `json:"p2p"`
+	WSFrames  []*Channel   `json:"ws_frames"`
 	Control   []*Route     `json:"control"`
 	Metadata  []*MetaKey   `json:"metadata"`
 	URIs      []*URI       `json:"a2a_uris"`
@@ -176,7 +176,7 @@ type Action struct {
 	Owner  string `json:"owner"`
 }
 
-// HubAPI is wire 3 of the hub HTTP API.
+// HubAPI is the hub HTTP API (wire 4; wire 3 on the light-node route set).
 type HubAPI struct {
 	Wire      int         `json:"wire"`
 	Headers   []*Header   `json:"headers"`
@@ -196,9 +196,12 @@ type Header struct {
 // Endpoint is one hub route. Partial bodies list only the fields wire 3 adds or changes; the
 // rest are as in wire 2.
 type Endpoint struct {
-	Method   string   `json:"method"`
-	Path     string   `json:"path"`
-	Auth     string   `json:"auth"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Auth   string `json:"auth"`
+	// Side is the daemon transport the route goes on (sealed-sender SI-13, connectivity v2
+	// SR-23): one of the Side* values. A daemon's route table (ANet hubapi.Routes) mirrors it.
+	Side     string   `json:"side"`
 	Request  *Body    `json:"request,omitempty"`
 	Response *Body    `json:"response,omitempty"`
 	Reasons  []string `json:"reasons,omitempty"`
@@ -216,30 +219,67 @@ type Body struct {
 	When    string   `json:"when,omitempty"`
 }
 
+// Sides of a hub route (Endpoint.Side).
+const (
+	SideSigned    = "signed"    // the daemon's signed-side client: requests that name this node
+	SideAnonymous = "anonymous" // the anonymous-side client: requests that do not
+	SideByAccess  = "by-access" // /relay/send: kind 0 signed side, kind 1 anonymous side
+	SidePeerHub   = "peer-hub"  // hub to hub; no daemon sends it
+)
+
 // Field is a JSON member.
 type Field struct {
-	Name   string   `json:"name"`
-	Type   string   `json:"type"` // string, b64url, hex, uint, int, bool, object, array, any, enum
+	Name string `json:"name"`
+	// Type is one of string, b64url, hex, uint, int, bool, object, array, any, enum; in
+	// ws_frames also aid (an AID, identity.ValidAID) and reason (a hub reason code).
+	Type   string   `json:"type"`
 	Req    string   `json:"req"`
-	Values []string `json:"values,omitempty"`
+	Values []string `json:"values,omitempty"` // enum values; for a uint, the only values allowed
 	Note   string   `json:"note,omitempty"`
-	Fields []*Field `json:"fields,omitempty"`
+	Fields []*Field `json:"fields,omitempty"` // members of an object, or of each object of an array
+	// Size is the exact decoded length of a b64url value.
+	Size int `json:"size,omitempty"`
+	// Min and Max bound an array's items; Max also bounds a string's bytes and a b64url
+	// value's decoded bytes.
+	Min int `json:"min,omitempty"`
+	Max int `json:"max,omitempty"`
+	// Of is the item type of an array of scalars: uint, aid, string, or b64url<N> for N-byte
+	// values (b64url16).
+	Of string `json:"of,omitempty"`
+	// Together lists members of each array item that are present together or not at all.
+	Together []string `json:"together,omitempty"`
 }
 
-// P2P is p2p frame v3.
-type P2P struct {
-	Version int      `json:"version"`
-	Frames  []*Frame `json:"frames"`
-	Removed []string `json:"removed"`
+// Channel is one WebSocket channel of the hub (connectivity v2 §3.1, §3.2, §3.4.6): its frames,
+// close codes and the reasons its frames carry.
+type Channel struct {
+	Channel     string `json:"channel"`
+	Path        string `json:"path"`
+	Subprotocol string `json:"subprotocol,omitempty"`
+	Auth        string `json:"auth"`
+	// MaxBytes is the largest message each sender may send, by Frame.Dir value.
+	MaxBytes map[string]int `json:"max_bytes"`
+	Frames   []*WSFrame     `json:"frames"`
+	Close    []*CloseCode   `json:"close"`
+	Reasons  []string       `json:"reasons"`
+	Owner    string         `json:"owner"`
+	Note     string         `json:"note,omitempty"`
 }
 
-// Frame is one p2p frame op in one direction.
-type Frame struct {
-	Op     string   `json:"op"`
+// WSFrame is one frame type (member t) in one direction: hub, node, peer (a peer hub) or both.
+type WSFrame struct {
+	T      string   `json:"t"`
 	Dir    string   `json:"dir"`
-	Fields []string `json:"fields"`
-	May    []string `json:"may,omitempty"`
-	Note   string   `json:"note,omitempty"`
+	Fields []*Field `json:"fields"`
+	// OneOf lists optional members of which exactly one is present.
+	OneOf []string `json:"one_of,omitempty"`
+	Note  string   `json:"note,omitempty"`
+}
+
+// CloseCode is a WebSocket close code a channel uses.
+type CloseCode struct {
+	Code int    `json:"code"`
+	Note string `json:"note"`
 }
 
 // Route is a control-plane route or object whose fields several areas or MCP rely on.
@@ -567,6 +607,27 @@ func (r *Registry) Endpoint(method, path string) *Endpoint {
 	for _, e := range r.HubAPI.Endpoints {
 		if e.Method == method && e.Path == path {
 			return e
+		}
+	}
+	return nil
+}
+
+// Channel returns the WebSocket channel named name (push, watch, fed_events), or nil.
+func (r *Registry) Channel(name string) *Channel {
+	for _, c := range r.WSFrames {
+		if c.Channel == name {
+			return c
+		}
+	}
+	return nil
+}
+
+// Frame returns the frame of type t that a sender in direction dir may send on the channel, or
+// nil. A frame registered with Dir "both" matches every direction.
+func (c *Channel) Frame(t, dir string) *WSFrame {
+	for _, f := range c.Frames {
+		if f.T == t && (f.Dir == dir || f.Dir == "both") {
+			return f
 		}
 	}
 	return nil

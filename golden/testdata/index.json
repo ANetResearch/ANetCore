@@ -402,6 +402,42 @@
       "labels": [],
       "objects": ["A2ACardJWS"],
       "at": [{"repo": "ANetCore", "path": "a2acard/testdata/python-vectors.json"}]
+    },
+    {
+      "id": "PEERCRED-1",
+      "gen": "go+python",
+      "owner": "SS",
+      "covers": "Appendix A PEERCRED-1 (relay and two direct addresses, 116 bytes) and PEERCRED-2 (relay only, 89 bytes) of connectivity v2; the endpoint key; decoding counterexamples (IPv4-mapped direct entry, pin without relay, neither relay nor direct, small-order id, size bound)",
+      "labels": [],
+      "objects": ["PeerCred"],
+      "at": [{"repo": "ANetCore", "path": "seal/testdata/vec-peercred-1.json", "todo": "v030-todo(C1-6)"}]
+    },
+    {
+      "id": "LINK-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A LINK-1: a framed LinkDeliver; LinkAnswer ack with a dack, nack and busy; framing counterexamples",
+      "labels": [],
+      "objects": ["LinkDeliver", "LinkAnswer"],
+      "at": [{"repo": "ANetCore", "path": "peerwire/testdata/vec-link-1.json", "todo": "v030-todo(C1-4)"}]
+    },
+    {
+      "id": "PEERKEY-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A PEERKEY-1: the peer key file (48 bytes) and the endpoint ID it gives",
+      "labels": [],
+      "objects": ["PeerKeyFile"],
+      "at": [{"repo": "ANetCore", "path": "peerwire/testdata/vec-peerkey-1.json", "todo": "v030-todo(C1-4)"}]
+    },
+    {
+      "id": "HUBREC-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A HUBREC-1: hub record bytes, hash, signed message and signature; record verification counterexamples",
+      "labels": [],
+      "objects": ["HubRecordSigInput"],
+      "at": [{"repo": "ANetCore", "path": "fedroster/testdata/vec-hubrec-1.json", "todo": "v030-todo(C1-3)"}]
     }
   ],
   "retired": [
@@ -456,6 +492,8 @@
     {"object": "Artifact", "why": "carried unchanged from 0.2.1; a part of a TaskDoc that no vector fills in (the TaskDoc vectors carry the version and one task)"},
     {"object": "TestResult", "why": "carried unchanged from 0.2.1; a part of a TaskDoc that no vector fills in (the TaskDoc vectors carry the version and one task)"},
     {"object": "ResourceRef", "why": "carried unchanged from 0.2.1; a part of a TaskDoc that no vector fills in (the TaskDoc vectors carry the version and one task)"},
+    {"object": "PeerTokenFile", "why": "a file in the node's data directory, written and read only by the node that owns it; no other implementation reads it (the token values are covered by TOKEN-1)"},
+    {"object": "PeerToken", "why": "an entry of PeerTokenFile, a file in the node's data directory read only by the node that owns it (the token values are covered by TOKEN-1)"},
     {"object": "EffectRef", "why": "carried unchanged from 0.2.1; a part of a TaskDoc that no vector fills in (the TaskDoc vectors carry the version and one task)"}
   ]
 }

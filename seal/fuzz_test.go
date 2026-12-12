@@ -792,7 +792,7 @@ func FuzzCap(f *testing.F) {
 			t.Fatalf("an accepted cap does not make an access: %v", err)
 		}
 		g := Grant{Cap: *c, HolderSeed: make([]byte, ed25519.SeedSize), Home: testHomeAID}
-		if d, err := decodeGrant(mustEncode(t, g)); err != nil || !reflect.DeepEqual(d.Cap, *c) {
+		if d, _, err := decodeGrant(mustEncode(t, g)); err != nil || !reflect.DeepEqual(d.Cap, *c) {
 			t.Fatalf("an accepted cap does not make a grant: %v", err)
 		}
 	})
@@ -886,7 +886,7 @@ func newGrantFuzzFixture(tb testing.TB) *grantFuzzFixture {
 
 // grantSteps are the Detail values of a CheckGrant failure.
 var grantSteps = map[string]bool{"decode": true, "body": true, "type": true, "owner": true, "keys": true, "epoch": true,
-	"sig": true, "holder": true, "class": true, "exp": true, "ix": true, "p2p": true, "pay": true}
+	"sig": true, "holder": true, "class": true, "exp": true, "ix": true, "p2p": true, "pay": true, "peer": true, "mbox": true}
 
 func FuzzGrant(f *testing.F) {
 	fx := newGrantFuzzFixture(f)
@@ -895,12 +895,12 @@ func FuzzGrant(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, raw []byte, resign bool, now uint64) {
 		if resign {
-			if g, err := decodeGrant(raw); err == nil {
+			if g, _, err := decodeGrant(raw); err == nil {
 				g.Cap.Sig = ed25519.Sign(fx.mbox, g.Cap.Body)
 				raw = mustEncode(t, g)
 			}
 		}
-		in := &SealedInner{From: fx.issuer, IX: fx.ix, Grant: raw}
+		in := &SealedInner{From: fx.issuer, IX: fx.ix, TS: now, Grant: raw}
 		g, body, err := CheckGrant(in, &fx.keys, now)
 		if err != nil {
 			var se *Error
@@ -926,14 +926,20 @@ func FuzzGrant(f *testing.F) {
 			t.Fatalf("kept cap_exp %d at %d", body.CapExp, now)
 		case g.IX != nil && *g.IX != fx.ix:
 			t.Fatalf("kept a one-shot grant for %q", *g.IX)
-		case g.P2P != nil && (body.Class != CapClassContact || g.IX != nil):
-			t.Fatal("kept p2p outside a contact peer grant")
+		case g.Peer != nil && (body.Class != CapClassContact || g.IX != nil):
+			t.Fatal("kept peer outside a contact peer grant")
+		case g.Peer != nil && (g.Peer.Exp > body.CapExp || g.Peer.Exp > satAdd(now, PeerCredMaxLifetimeMS)):
+			t.Fatalf("kept peer exp %d with cap_exp %d at %d", g.Peer.Exp, body.CapExp, now)
+		case g.Mbox != nil && len(*g.Mbox) > 0 && (body.Class != CapClassContact || g.IX != nil):
+			t.Fatal("kept mbox entries outside a contact peer grant")
+		case g.Mbox != nil && len(*g.Mbox) > MaxMboxEntries:
+			t.Fatalf("kept %d mbox entries", len(*g.Mbox))
 		case g.Pay != nil && g.IX != nil:
 			t.Fatal("kept pay in a one-shot grant")
 		case !identity.ValidAID(g.Home):
 			t.Fatalf("kept home %q", g.Home)
-		case g.P2P != nil && checkP2PAddr(*g.P2P) != nil:
-			t.Fatalf("kept p2p %q", *g.P2P)
+		case g.Peer != nil && func() bool { _, err := g.Peer.Marshal(); return err != nil }():
+			t.Fatalf("kept a peer that does not marshal: %+v", g.Peer)
 		case smallOrder(body.Holder):
 			t.Fatal("kept a holder key of small order")
 		}

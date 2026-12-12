@@ -85,6 +85,37 @@ const (
 	// ActionFedClear authenticates POST /fed/v3/clear (a peer hub clears what one hub owes the
 	// other).
 	ActionFedClear = "fed_clear"
+
+	// Wire 4 (connectivity v2). Agent actions.
+
+	// ActionPush authenticates one sub frame of the push channel (GET /v4/push, §3.1.3): the body
+	// of the preimage is the connection's hello nonce, 0x00 and the dialled authority
+	// (PushBody), so a signature binds the connection, the hub the node pinned and the authority
+	// it dialled.
+	ActionPush = "push"
+	// ActionPeerToken authenticates POST /v4/peer/tokens: an AID with a mailbox at the hub asks
+	// for relay admission tokens (§4.3.2).
+	ActionPeerToken = "peer_token"
+	// ActionStandby authenticates POST /v4/mailbox/standby: an agent opens or re-posts a standby
+	// mailbox at a hub other than its witness (§3.3.6).
+	ActionStandby = "standby"
+	// ActionStandbyLeave authenticates POST /v4/mailbox/standby:leave.
+	ActionStandbyLeave = "standby_leave"
+
+	// Wire 4 peer hub actions (roster members only).
+
+	// ActionFedPeerAdmit authenticates POST /fed/v4/peer-admit: a hub passes on relay admissions
+	// (endpoint IDs only, no AID; §4.3.3).
+	ActionFedPeerAdmit = "fed_peer_admit"
+	// ActionFedPeerBan authenticates POST /fed/v4/peer-ban: a hub reports endpoints it banned.
+	ActionFedPeerBan = "fed_peer_ban"
+	// ActionFedStandbyBucket authenticates POST /fed/v4/standby:bucket (the standby AIDs of one
+	// directory bucket, §3.3.6).
+	ActionFedStandbyBucket = "fed_standby_bucket"
+	// ActionFedRoster authenticates GET /fed/v4/roster (roster and hub record gossip, §3.4).
+	ActionFedRoster = "fed_roster"
+	// ActionFedEvents authenticates the upgrade of GET /fed/v4/events (gone events, §3.4.6).
+	ActionFedEvents = "fed_events"
 )
 
 // validActions holds every Action* constant of this package. A new constant goes here too
@@ -96,6 +127,9 @@ var validActions = map[string]bool{
 	ActionSession: true, ActionRevoke: true, ActionReview: true, ActionLiabProof: true,
 	ActionFedForward: true, ActionFedBucket: true, ActionFedStatus: true, ActionFedCards: true,
 	ActionFedSettle: true, ActionFedReviews: true, ActionFedClear: true,
+	ActionPush: true, ActionPeerToken: true, ActionStandby: true, ActionStandbyLeave: true,
+	ActionFedPeerAdmit: true, ActionFedPeerBan: true, ActionFedStandbyBucket: true,
+	ActionFedRoster: true, ActionFedEvents: true,
 }
 
 // ValidAction reports whether action is a relayauth action of this wire version. A retired action
