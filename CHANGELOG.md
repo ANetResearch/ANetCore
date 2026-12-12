@@ -2,8 +2,9 @@
 
 ## v0.17.1 - 2026-12-12
 
-Registry corrections and one hub storage table from the hub implementation of the push and watch
-channels (connectivity v2 revision 5, Appendix B.4). No reason status, frame, field, key or
+Registry corrections and additions from the implementations of the hub push and watch channels
+and of the node process (connectivity v2 revision 5: Appendix B.4, sections 3.2 and 3.5.1): one
+hub storage table and the node's service names. No reason status, frame, field, key or
 `wire/wsframe` behaviour changes, and no golden vector changes a byte. ANetHub 0.4.0 tests its
 push and watch routes against this version.
 
@@ -34,12 +35,19 @@ push and watch routes against this version.
   commit, is read only by a query that names that `via_hub`, is counted with `relay_dack` against
   `MaxDAckRows` and purged with it, and holds no rid, no address and nothing of the connection. It
   is in the hub storage tables and in the backup `never` list. `docs/wire-keys.md` is regenerated.
-- **Registry tests for reason statuses, close codes and hub storage.** A reason code that carries
+- **The node's service names `anet-node` and `anet-node-`.** `anet-node` names the node of the
+  account's `~/.anet`; any other home is `anet-node-<h>`, where `<h>` is the lowercase hex of the
+  first 8 bytes (16 hex digits) of SHA-256 over the bytes of the resolved home path (made
+  absolute, cleaned, symbolic links evaluated). The service managers use the name as the systemd
+  user unit `<name>.service`, the launchd label `org.anet0.<name>` and the scheduled task
+  `\ANet\<name>`; a standalone node installs no service. Both are registered strings of class
+  `name`, so the scan accepts them in ANet. `docs/wire-keys.md` is regenerated.
+- **Registry tests for reason statuses, close codes, hub storage and service names.** A reason code that carries
   an HTTP status has the same status in every namespace, and no text of the register names a
   reason with another status; the push and watch routes list the upgrade refusals and name each
   error status with its reason; the push and watch close notes keep the back-off rules above;
   `relay_dack_via` is declared with its key, and every `relay_` table of the hub is outside the
-  backup.
+  backup; both service names are registered with their hash input and manager forms.
 
 ## v0.17.0 - 2026-12-12
 
