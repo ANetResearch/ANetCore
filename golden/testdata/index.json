@@ -629,6 +629,10 @@
     {"object": "ResourceRef", "why": "carried unchanged from 0.2.1; a part of a TaskDoc that no vector fills in (the TaskDoc vectors carry the version and one task)"},
     {"object": "PeerTokenFile", "why": "a file in the node's data directory, written and read only by the node that owns it; no other implementation reads it (the token values are covered by TOKEN-1)"},
     {"object": "PeerToken", "why": "an entry of PeerTokenFile, a file in the node's data directory read only by the node that owns it (the token values are covered by TOKEN-1)"},
+    {"object": "PeerPathFile", "why": "a file in the node's data directory, written and read only by the node that owns it; no other implementation reads it, and connectivity v2 gives no vector"},
+    {"object": "PeerPath", "why": "an entry of PeerPathFile, a file in the node's data directory read only by the node that owns it; its addr is encoded as a PeerCred direct entry, which the PEERCRED vectors cover"},
+    {"object": "PeerAdmitFile", "why": "a file in the node's data directory, written and read only by the node that owns it; no other implementation reads it, and connectivity v2 gives no vector"},
+    {"object": "PeerAdmission", "why": "an entry of PeerAdmitFile, a file in the node's data directory read only by the node that owns it (the admission request is covered by PEERADMIT-1)"},
     {"object": "EffectRef", "why": "carried unchanged from 0.2.1; a part of a TaskDoc that no vector fills in (the TaskDoc vectors carry the version and one task)"}
   ]
 }
