@@ -42,8 +42,8 @@ type Grant struct {
 	// (class contact, no ix).
 	Peer *PeerCred `cbor:"7,keyasint,omitempty"`
 	// Mbox is key 8: the AIDs of 0-2 standby hubs of the issuer, distinct,
-	// none equal to Home. Entries only in a contact peer capability (class
-	// contact, no ix, SR-21); every other grant a wire-4 issuer writes to a peer
+	// none equal to Home. Entries only in a capability of class contact
+	// (SR-21); every other grant a wire-4 issuer writes to a peer
 	// past the learned-capability gate carries the empty array, which states
 	// that the issuer parses keys 7 and 8 (SR-4). Use MboxList to build it: a
 	// pointer to an empty list is the empty array, a nil pointer is no key 8.
@@ -307,8 +307,8 @@ type stepError struct {
 // grantPlacement is rule 8 of SSR-W7, as wire 4 has it: key 5 (the retired
 // p2p, p2p true when present) and key 7 (peer) only in a contact capability
 // without key 4; key 6 (pay) only without key 4; key 8 (mbox) with entries
-// only in a contact capability without key 4, the empty array anywhere
-// (connectivity v2 §4.2.1, §3.3.5, SR-21).
+// only in a contact capability, the empty array anywhere (connectivity v2
+// §4.2.1, SR-21).
 func grantPlacement(g *Grant, p2p bool, body *CapBody) *stepError {
 	contactPeer := body.Class == CapClassContact && g.IX == nil
 	if p2p && !contactPeer {
@@ -320,8 +320,11 @@ func grantPlacement(g *Grant, p2p bool, body *CapBody) *stepError {
 	if g.Peer != nil && !contactPeer {
 		return &stepError{"peer", errors.New("peer is only for a contact peer capability (class contact, no ix)")}
 	}
-	if g.Mbox != nil && len(*g.Mbox) > 0 && !contactPeer {
-		return &stepError{"mbox", errors.New("mbox entries are only for a contact peer capability (class contact, no ix); any other grant carries the empty array")}
+	// Key 8 entries: class contact (4.2.1, SR-21). Unlike keys 5 and 7 the rule names no key 4: an
+	// issuer writes entries only in rule-5 grants, but a contact grant bound to an interaction
+	// that carries them is not refused.
+	if g.Mbox != nil && len(*g.Mbox) > 0 && body.Class != CapClassContact {
+		return &stepError{"mbox", errors.New("mbox entries are only for a capability of class contact; any other grant carries the empty array")}
 	}
 	return nil
 }
@@ -355,7 +358,7 @@ func grantPlacement(g *Grant, p2p bool, body *CapBody) *stepError {
 //	peer    key 7 is present in a stranger capability or with key 4, or its
 //	        exp is after cap_exp or more than PeerCredMaxLifetimeMS after
 //	        inner.TS
-//	mbox    key 8 has entries in a stranger capability or with key 4
+//	mbox    key 8 has entries in a capability not of class contact
 //
 // A failure is never a reason to refuse the message: the receiver ignores the
 // grant, counts grant-invalid and goes on (CORE-K4). A message without key 14

@@ -161,7 +161,7 @@ Capability handed to the recipient inside the sealed message (inner key 14).
 | 5 | — | — | retired | was `p2p`. retired in wire 4 (SR-23): never written; a decoder still type-checks it (text host:port, at most 262 bytes) and its placement (only with class = 1 and no key 4), then ignores the value |
 | 6 | `pay` | `bool` | optional | true: the issuer prices a capability; only without key 4 |
 | 7 | `peer` | `<PeerCred>` | optional | issuer's peer locator; only with class = 1 and no key 4; exp at most cap_exp and the message ts + 14 days |
-| 8 | `mbox` | `[tstr]` | optional | 0-2 standby hub AIDs, distinct, none equal to key 3; entries only with class = 1 and no key 4 (SR-21); the empty array states that the issuer parses keys 7 and 8 (SR-4) |
+| 8 | `mbox` | `[tstr]` | optional | 0-2 standby hub AIDs, distinct, none equal to key 3; entries only with class = 1 (SR-21); the empty array states that the issuer parses keys 7 and 8 (SR-4) |
 
 #### RK
 

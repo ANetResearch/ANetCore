@@ -240,7 +240,7 @@ func TestCheckGrantOrder(t *testing.T) {
 		{"p2p", func(s *grantScene) { s.p2p, s.body.Class = strp("192.0.2.1:1"), CapClassStranger }},
 		{"pay", func(s *grantScene) { s.pay, s.ix = boolp(true), strp(s.inIX) }},
 		{"peer", func(s *grantScene) { s.peer, s.body.Class = testPeerCred(), CapClassStranger }},
-		{"mbox", func(s *grantScene) { s.mbox, s.ix = MboxList(testHub2AID), strp(s.inIX) }},
+		{"mbox", func(s *grantScene) { s.mbox, s.body.Class = MboxList(testHub2AID), CapClassStranger }},
 	}
 	if err := newGrantScene().check(t); err != nil {
 		t.Fatalf("the unbroken scene is refused: %v", err)
@@ -287,7 +287,10 @@ func TestCheckGrantOrder(t *testing.T) {
 		"contact peer with retired p2p, peer and mbox": {"", func(s *grantScene) {
 			s.p2p, s.peer, s.mbox = strp("192.0.2.1:1"), testPeerCred(), MboxList()
 		}},
-		"empty mbox in a one-shot grant":  {"", func(s *grantScene) { s.mbox, s.ix = MboxList(), strp(s.inIX) }},
+		"empty mbox in a one-shot grant": {"", func(s *grantScene) { s.mbox, s.ix = MboxList(), strp(s.inIX) }},
+		"mbox entries in a contact grant with ix (4.2.1: class contact only)": {"", func(s *grantScene) {
+			s.mbox, s.ix = MboxList(testHub2AID), strp(s.inIX)
+		}},
 		"empty mbox in a stranger grant":  {"", func(s *grantScene) { s.mbox, s.body.Class = MboxList(), CapClassStranger }},
 		"mbox entries in a stranger peer": {"mbox", func(s *grantScene) { s.mbox, s.body.Class = MboxList(testHub2AID), CapClassStranger }},
 		"peer in a one-shot grant":        {"peer", func(s *grantScene) { s.peer, s.ix = testPeerCred(), strp(s.inIX) }},
@@ -413,6 +416,7 @@ func TestGrantMarshal(t *testing.T) {
 		"every key":                    {Cap: *c, HolderSeed: s.seed, Home: s.home, Pay: boolp(true), Peer: testPeerCred(), Mbox: MboxList(testHub2AID)},
 		"one-shot":                     {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("ix-1")},
 		"one-shot with the empty mbox": {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("ix-1"), Mbox: MboxList()},
+		"contact with ix and entries":  {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("ix-1"), Mbox: MboxList(testHub2AID)},
 	} {
 		b, err := g.Marshal()
 		if err != nil {
@@ -449,7 +453,6 @@ func TestGrantMarshal(t *testing.T) {
 		"peer in a one-shot grant": {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("i"), Peer: testPeerCred()},
 		"peer of profile 2":        {Cap: *c, HolderSeed: s.seed, Home: s.home, Peer: func() *PeerCred { p := testPeerCred(); p.V = 2; return p }()},
 		"peer exp after cap_exp":   {Cap: *c, HolderSeed: s.seed, Home: s.home, Peer: func() *PeerCred { p := testPeerCred(); p.Exp = s.body.CapExp + 1; return p }()},
-		"mbox entries in one-shot": {Cap: *c, HolderSeed: s.seed, Home: s.home, IX: strp("i"), Mbox: MboxList(testHub2AID)},
 		"mbox entries in stranger": {Cap: *sc, HolderSeed: s.seed, Home: s.home, Mbox: MboxList(testHub2AID)},
 		"mbox entry equal to home": {Cap: *c, HolderSeed: s.seed, Home: s.home, Mbox: MboxList(s.home)},
 		"mbox with three entries":  {Cap: *c, HolderSeed: s.seed, Home: s.home, Mbox: MboxList(testHub2AID, s.home+"a", s.home+"b")},

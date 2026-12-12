@@ -930,8 +930,8 @@ func FuzzGrant(f *testing.F) {
 			t.Fatal("kept peer outside a contact peer grant")
 		case g.Peer != nil && (g.Peer.Exp > body.CapExp || g.Peer.Exp > satAdd(now, PeerCredMaxLifetimeMS)):
 			t.Fatalf("kept peer exp %d with cap_exp %d at %d", g.Peer.Exp, body.CapExp, now)
-		case g.Mbox != nil && len(*g.Mbox) > 0 && (body.Class != CapClassContact || g.IX != nil):
-			t.Fatal("kept mbox entries outside a contact peer grant")
+		case g.Mbox != nil && len(*g.Mbox) > 0 && body.Class != CapClassContact:
+			t.Fatal("kept mbox entries outside a contact grant")
 		case g.Mbox != nil && len(*g.Mbox) > MaxMboxEntries:
 			t.Fatalf("kept %d mbox entries", len(*g.Mbox))
 		case g.Pay != nil && g.IX != nil:
