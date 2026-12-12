@@ -1,7 +1,7 @@
 {
   "format": "anet-golden-index/1",
-  "about": "The golden vectors of anet 0.3.0 (ANetCore v0.16): for each vector, its files, the labels (wire/registry.json tags, by id) and objects it covers, the area that owns it and what produces its bytes. golden/index_test.go checks this index against the registry and the repositories; golden/py/gen_v016.py check (CI golden-xcheck) regenerates every vector it writes and compares the bytes. An artifact with \"todo\" is not delivered yet and must not exist; one with \"rework\" exists in its v0.2 form and is still to be rewritten; remove the marker in the change that delivers it.",
-  "seeds": "every random input of a vector is SHA-256(\"anet-golden/v016/<vector id>/<role>\")",
+  "about": "The golden vectors of anet 0.3.0 (ANetCore v0.16) and of connectivity v2 (anet 0.4.0, ANetCore v0.17): for each vector, its files, the labels (wire/registry.json tags, by id) and objects it covers, the area that owns it and what produces its bytes. golden/index_test.go checks this index against the registry and the repositories; golden/py/gen_v016.py check (CI golden-xcheck) regenerates every vector it writes and compares the bytes. An artifact with \"todo\" is not delivered yet and must not exist; one with \"rework\" exists in its v0.2 form and is still to be rewritten; remove the marker in the change that delivers it.",
+  "seeds": "every random input of a vector is SHA-256(\"anet-golden/v016/<vector id>/<role>\"); the connectivity v2 vectors (gen_v017.py, registered through gen_v016.py) use the inputs of their Appendix A, keys with seed SHA-256(\"anet-golden/v017/<vector id>/<role>\")",
   "gens": {
     "python": "gen_v016.py seals or writes the bytes; the Go test opens them and reproduces every derived value",
     "go+python": "gen_v016.py writes the file; the Go test reproduces every value from the same seeds",
@@ -404,22 +404,112 @@
       "at": [{"repo": "ANetCore", "path": "a2acard/testdata/python-vectors.json"}]
     },
     {
+      "id": "PUSH-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A PUSH-1 of connectivity v2: the push channel's sub signature (relayauth action push, body nonce || 0x00 || dialled authority), the authority of the dialled URL and the sub frame",
+      "labels": ["L22"],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-push-1.json"}]
+    },
+    {
+      "id": "TOKEN-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A TOKEN-1: RFC 9497 VOPRF ristretto255-SHA512 mode 0x01 per-week key, blinding, batched DLEQ proof under fixed randomness, finalisation, the server's check, the issuance request (action peer_token) and answer; elements a server and a client refuse",
+      "labels": ["L22"],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-token-1.json"}]
+    },
+    {
+      "id": "PEERADMIT-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A PEERADMIT-1: the anonymous redemption of the TOKEN-1 token, its proof-of-possession message and signature, and the request body",
+      "labels": [],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-peeradmit-1.json"}]
+    },
+    {
+      "id": "PEERWITHDRAW-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A PEERWITHDRAW-1: the withdrawal proof-of-possession message, signature and request body",
+      "labels": [],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-peerwithdraw-1.json"}]
+    },
+    {
+      "id": "FEDADMIT-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A FEDADMIT-1: POST /fed/v4/peer-admit signed by a peer hub (action fed_peer_admit)",
+      "labels": ["L22"],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-fedadmit-1.json"}]
+    },
+    {
+      "id": "FEDBAN-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A FEDBAN-1: POST /fed/v4/peer-ban signed by a peer hub (action fed_peer_ban, an advisory report)",
+      "labels": ["L22"],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-fedban-1.json"}]
+    },
+    {
+      "id": "FEDSTANDBY-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A FEDSTANDBY-1: POST /fed/v4/standby:bucket signed by a peer hub (action fed_standby_bucket)",
+      "labels": ["L22"],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-fedstandby-1.json"}]
+    },
+    {
+      "id": "STANDBY-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A STANDBY-1: POST /v4/mailbox/standby preimage and signature (action standby; KEL, keys and notice are placeholders)",
+      "labels": ["L22"],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-standby-1.json"}]
+    },
+    {
       "id": "PEERCRED-1",
       "gen": "go+python",
       "owner": "SS",
-      "covers": "Appendix A PEERCRED-1 (relay and two direct addresses, 116 bytes) and PEERCRED-2 (relay only, 89 bytes) of connectivity v2; the endpoint key; decoding counterexamples (IPv4-mapped direct entry, pin without relay, neither relay nor direct, small-order id, size bound)",
+      "covers": "Appendix A PEERCRED-1 of connectivity v2 (relay and two direct addresses, 116 bytes), the endpoint key, the largest PeerCred the rules allow (260 bytes); decoding counterexamples (IPv4-mapped direct entry, port 0, repeated and five entries, URL forms, pin without relay, small-order id, other spellings of a valid value, size bound)",
       "labels": [],
       "objects": ["PeerCred"],
-      "at": [{"repo": "ANetCore", "path": "seal/testdata/vec-peercred-1.json", "todo": "v030-todo(C1-6)"}]
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-peercred-1.json"}]
     },
     {
-      "id": "LINK-1",
+      "id": "PEERCRED-2",
       "gen": "go+python",
-      "owner": "CORE",
-      "covers": "Appendix A LINK-1: a framed LinkDeliver; LinkAnswer ack with a dack, nack and busy; framing counterexamples",
+      "owner": "SS",
+      "covers": "Appendix A PEERCRED-2: a PeerCred with a relay only (89 bytes)",
       "labels": [],
-      "objects": ["LinkDeliver", "LinkAnswer"],
-      "at": [{"repo": "ANetCore", "path": "peerwire/testdata/vec-link-1.json", "todo": "v030-todo(C1-4)"}]
+      "objects": ["PeerCred"],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-peercred-2.json"}]
+    },
+    {
+      "id": "GRANT-KEY8-1",
+      "gen": "go+python",
+      "owner": "SS",
+      "covers": "Appendix A GRANT-KEY8-1: the Grant key 8 value with one standby hub (62 bytes)",
+      "labels": [],
+      "objects": ["Grant"],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-grant-key8-1.json"}]
+    },
+    {
+      "id": "GRANT-KEY8-2",
+      "gen": "go+python",
+      "owner": "SS",
+      "covers": "Appendix A GRANT-KEY8-2: the Grant key 8 value as the empty array (1 byte)",
+      "labels": [],
+      "objects": ["Grant"],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-grant-key8-2.json"}]
     },
     {
       "id": "PEERKEY-1",
@@ -428,16 +518,52 @@
       "covers": "Appendix A PEERKEY-1: the peer key file (48 bytes) and the endpoint ID it gives",
       "labels": [],
       "objects": ["PeerKeyFile"],
-      "at": [{"repo": "ANetCore", "path": "peerwire/testdata/vec-peerkey-1.json", "todo": "v030-todo(C1-4)"}]
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-peerkey-1.json"}]
+    },
+    {
+      "id": "LINK-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A LINK-1: a framed LinkDeliver; LinkAnswer ack with a dack, nack and busy; decoding counterexamples of both",
+      "labels": [],
+      "objects": ["LinkDeliver", "LinkAnswer"],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-link-1.json"}]
+    },
+    {
+      "id": "ROSTER-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A ROSTER-1: the federation roster's exact bytes, hash, signed message (anet-roster/1) and signature",
+      "labels": [],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-roster-1.json"}]
     },
     {
       "id": "HUBREC-1",
       "gen": "go+python",
       "owner": "CORE",
-      "covers": "Appendix A HUBREC-1: hub record bytes, hash, signed message and signature; record verification counterexamples",
+      "covers": "Appendix A HUBREC-1: hub record bytes, hash, signed message (anet-hub-record/1) and signature, with the TOKEN-1 keys of weeks 2922 and 2923",
       "labels": [],
       "objects": ["HubRecordSigInput"],
-      "at": [{"repo": "ANetCore", "path": "fedroster/testdata/vec-hubrec-1.json", "todo": "v030-todo(C1-3)"}]
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-hubrec-1.json"}]
+    },
+    {
+      "id": "KNOCK-1",
+      "gen": "go+python",
+      "owner": "CORE",
+      "covers": "Appendix A KNOCK-1 (rev 3): the SNI knock bound to the ClientHello key share; another key share and the next hour",
+      "labels": [],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/vec-knock-1.json"}]
+    },
+    {
+      "id": "WSFRAMES-1",
+      "gen": "go",
+      "owner": "CORE",
+      "covers": "connectivity v2 Appendix A, frames without cryptography: a valid and an invalid example of every frame of the push, watch and fed_events channels, of every reason each channel carries, and of each strict-decoding failure of 3.1.4; checked against the registry's ws_frames by wire/wsframe",
+      "labels": [],
+      "objects": [],
+      "at": [{"repo": "ANetCore", "path": "golden/testdata/ws-frames-v4.json"}]
     }
   ],
   "retired": [

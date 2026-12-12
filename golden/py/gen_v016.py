@@ -733,6 +733,12 @@ def selftest():
     _kat_coredet()
     _kat_primitives()
     _kat_hpke()
+    for hook in SELFTESTS:
+        hook()
+
+
+# Known-answer tests of companion generator files (gen_v017.py: ristretto255, RFC 9497).
+SELFTESTS: list = []
 
 
 # ---------------------------------------------------------------------------------------------
@@ -4556,6 +4562,18 @@ def _list(ws: Workspace) -> int:
         mark = "generator" if row["id"] in GENERATORS else ("no generator" if gen in PY_GENS else "-")
         print("%-18s %-10s %-12s %s" % (row["id"], gen, mark, "; ".join(states)))
     return 0
+
+
+# --- connectivity v2 (ANetCore v0.17): the vectors of Appendix A --------------------------------
+#
+# They live in gen_v017.py beside this file and register here, so check, write and list cover them.
+# gen_v017.py imports this module by the name gen_v016; when this file runs as a script it is
+# __main__, so it is entered under that name first and the import does not load a second copy.
+
+sys.modules.setdefault("gen_v016", sys.modules[__name__])
+import gen_v017  # noqa: E402
+
+SELFTESTS.append(gen_v017.selftest)
 
 
 def main(argv: list[str]) -> int:

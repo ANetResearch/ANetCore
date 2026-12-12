@@ -70,7 +70,7 @@ func TestTokenFile(t *testing.T) {
 	if n := f.Prune(now); n != 1 || f.Count(hubAID) != 6 {
 		t.Fatalf("Prune removed %d, %d left", n, f.Count(hubAID))
 	}
-	if f.Prune(2930*WeekMillis); len(f.Tokens) != 0 {
+	if f.Prune(2930 * WeekMillis); len(f.Tokens) != 0 {
 		t.Fatalf("Prune at 2930 left %d", len(f.Tokens))
 	}
 	empty := TokenFile{V: 1}
