@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/hex"
 	"errors"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/ANetResearch/ANetCore/coredet"
@@ -77,6 +79,33 @@ func TestTokenFile(t *testing.T) {
 	eb, err := empty.Marshal()
 	if err != nil || hex.EncodeToString(eb) != "a201010280" {
 		t.Fatalf("empty file %x %v", eb, err)
+	}
+}
+
+// The token file is bounded before decoding, and Marshal never writes a file the decoder refuses.
+func TestTokenFileBound(t *testing.T) {
+	if _, err := UnmarshalTokenFile(make([]byte, MaxTokenFileBytes+1)); !errors.Is(err, ErrTokenFile) {
+		t.Errorf("oversized: %v", err)
+	}
+	f := &TokenFile{V: TokenFileVersion}
+	hub := []byte(hubAID)
+	for h := 0; h < 60; h++ {
+		aid := append([]byte{}, hub...)
+		aid[10] = "abcdefghijklmnopqrstuvwxyz234567"[h%32]
+		aid[11] = "abcdefghijklmnopqrstuvwxyz234567"[h/32]
+		for i := 0; i < MaxTokensPerHub; i++ {
+			f.Tokens = append(f.Tokens, Token{Hub: string(aid), KID: 2922, Nonce: seqBytes(byte(i)), Out: make([]byte, OutputLen)})
+		}
+	}
+	sort.Slice(f.Tokens, func(i, j int) bool { return less(&f.Tokens[i], &f.Tokens[j]) < 0 })
+	if _, err := f.Marshal(); !errors.Is(err, ErrTokenFile) || !strings.Contains(err.Error(), "over") {
+		t.Errorf("Marshal of %d tokens: %v", len(f.Tokens), err)
+	}
+	f.Tokens = f.Tokens[:len(f.Tokens)/2]
+	if b, err := f.Marshal(); err != nil {
+		t.Errorf("Marshal of %d tokens: %v", len(f.Tokens), err)
+	} else if _, err := UnmarshalTokenFile(b); err != nil {
+		t.Errorf("%d bytes: %v", len(b), err)
 	}
 }
 

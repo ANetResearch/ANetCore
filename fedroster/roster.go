@@ -66,8 +66,14 @@ var (
 	ErrRosterRollback = errors.New("fedroster: roster rollback")
 	// ErrRosterExpired: the roster has expired (refused as a new roster).
 	ErrRosterExpired = errors.New("fedroster: the roster has expired")
-	// ErrRosterChain: the chain of key-changing rosters is too long or out of order.
+	// ErrRosterChain: the chain of key-changing rosters is too long or out of order, or an element
+	// takes part in no key transition.
 	ErrRosterChain = errors.New("fedroster: invalid roster chain")
+	// ErrRosterKeyVoid (roster_key_void, rev 4): the roster is signed by a next_key whose promotion
+	// window has closed: its introducing roster's expires plus ExpiryGrace has passed on the
+	// party's clock. A party that sees it has missed a key transition ("roster key transition
+	// missed") and recovers through a binary of a higher key epoch (StartKeyState).
+	ErrRosterKeyVoid = errors.New("fedroster: the roster is signed by a void next_key (roster_key_void)")
 )
 
 // Roster is a parsed roster. Raw holds the exact bytes the signature covers.
@@ -217,7 +223,13 @@ func parseRoster(b []byte) (*Roster, error) {
 		if err != nil {
 			return nil, fmt.Errorf("hubs[%d]: %v", i, err)
 		}
-		for _, k := range []string{"aid " + h.AID, "api " + h.API, "relay " + h.Relay} {
+		// relay is compared without an explicit :443, so that one relay cannot appear as two under
+		// two spellings (https://h/ and https://h:443/); api has no port at all.
+		relay := ""
+		if h.Relay != "" {
+			relay = strings.TrimSuffix(strings.TrimSuffix(h.Relay, "/"), ":443")
+		}
+		for _, k := range []string{"aid " + h.AID, "api " + h.API, "relay " + relay} {
 			if k == "relay " {
 				continue
 			}
@@ -294,15 +306,15 @@ func parseHub(v *strictjson.Value) (*Hub, error) {
 	return h, nil
 }
 
-// validAPI: "https://" + a lowercase DNS name, optionally ":443", no path, query or fragment.
+// validAPI: "https://" + a lowercase DNS name, no port, path, query or fragment ((rev 4) an
+// explicit :443 is refused, so that one host has one spelling, C1 review F-6).
 func validAPI(s string) error {
 	host, ok := strings.CutPrefix(s, "https://")
 	if !ok {
 		return fmt.Errorf("api %q does not start with https://", s)
 	}
-	host = strings.TrimSuffix(host, ":443")
 	if !seal.ValidDNSName(host) {
-		return fmt.Errorf("api %q is not https:// and a lowercase DNS name without path or port other than 443", s)
+		return fmt.Errorf("api %q is not https:// and a lowercase DNS name without port or path", s)
 	}
 	return nil
 }
@@ -335,13 +347,39 @@ type Signed struct {
 	Sig   []byte
 }
 
-// KeyState is a party's federation key state (§3.4.2, SR-9): the current federation key and the
-// roster it holds. A party without state has Current nil and verifies its first roster under the
-// keys compiled into its binary.
+// KeyState is a party's federation key state (§3.4.2, SR-9): the current federation key, the
+// roster it holds, and the key epoch of the binary that started it (rev 4). A party without state
+// has Current nil and verifies its first roster under the keys compiled into its binary.
+//
+// The held roster's next_key is pending while the party's clock is at most the held roster's
+// expires plus ExpiryGrace, and void afterwards (rev 4, rule 1 and 4): the held roster is always
+// the key's introducing roster, because a newer roster signed by the current key either names the
+// key again (and so opens a new window) or does not (and so voids it).
 type KeyState struct {
 	Current ed25519.PublicKey
 	Held    *Roster // nil when the party holds no roster yet
 	HeldSig []byte
+	Epoch   uint64 // the key epoch of internal/fedkeys this state belongs to
+}
+
+// StartKeyState applies the key epoch rule at start (rev 4, rule 7): when the binary's epoch is
+// higher than the persisted state's, the key state and the held roster are discarded and the party
+// proceeds as one without state (compiled keys, then a refresh) at the binary's epoch; an equal or
+// lower binary epoch keeps the state as it is.
+func StartKeyState(persisted KeyState, binaryEpoch uint64) KeyState {
+	if binaryEpoch > persisted.Epoch {
+		return KeyState{Epoch: binaryEpoch}
+	}
+	return persisted
+}
+
+// Pending returns the held roster's next_key while it is pending at now, and nil when there is
+// none or it is void.
+func (s KeyState) Pending(now uint64) ed25519.PublicKey {
+	if s.Held == nil || s.Held.NextKey == nil || now > s.Held.Expires+ExpiryGrace {
+		return nil
+	}
+	return s.Held.NextKey
 }
 
 // Accept verifies roster (with its signature) against the key state at now, after applying the
@@ -349,11 +387,15 @@ type KeyState struct {
 // federation keys compiled into the binary (at most MaxCompiledKeys), used only while s holds
 // no current key. It returns the new state; s is not changed.
 //
-// Each chain roster is checked for signature, format, increasing seq and the key transition
-// only, not for expiry (rev 3, N-11); the final roster gets every check of §3.4.2: signature
-// under the current key or under the next key the held roster names (the current key is then
-// replaced and the old one never accepted again), format, seq not below the held seq (equal
-// only with identical bytes), not expired.
+// Every roster, chain element or final, is signed by the current key (without state: a compiled
+// key) or by the pending next_key of the roster held before it, which then becomes the current key
+// and the old one is never accepted again; a roster signed by a next_key whose window has closed is
+// ErrRosterKeyVoid (rev 4, rule 2), whatever dates it carries itself. Each chain element is checked
+// for signature, format and increasing seq, not for expiry (rev 3, N-11), and must name as next_key
+// the key that signs the element after it, or the final roster (rev 4, rule 3): an element that
+// takes part in no transition is ErrRosterChain, and an element past its expires plus ExpiryGrace
+// introduces nothing, so what its next_key signs is ErrRosterKeyVoid. The final roster gets every
+// check of §3.4.2: seq not below the held seq (equal only with identical bytes) and not expired.
 func (s KeyState) Accept(roster Signed, chain []Signed, compiled []ed25519.PublicKey, now uint64) (KeyState, error) {
 	if len(chain) > MaxChain {
 		return s, fmt.Errorf("%w: %d rosters, at most %d", ErrRosterChain, len(chain), MaxChain)
@@ -363,13 +405,20 @@ func (s KeyState) Accept(roster Signed, chain []Signed, compiled []ed25519.Publi
 	}
 	cur := s
 	for i, c := range chain {
-		next, err := cur.step(c, compiled)
+		next, err := cur.step(c, compiled, now)
 		if err != nil {
 			return s, fmt.Errorf("%w: element %d: %w", ErrRosterChain, i, err)
 		}
+		following := roster
+		if i+1 < len(chain) {
+			following = chain[i+1]
+		}
+		if next.Held.NextKey == nil || !VerifyRosterSig(next.Held.NextKey, following.Bytes, following.Sig) {
+			return s, fmt.Errorf("%w: element %d (seq %d) does not name the key that signs the roster after it", ErrRosterChain, i, next.Held.Seq)
+		}
 		cur = next
 	}
-	next, err := cur.step(roster, compiled)
+	next, err := cur.step(roster, compiled, now)
 	if err != nil {
 		return s, err
 	}
@@ -379,9 +428,10 @@ func (s KeyState) Accept(roster Signed, chain []Signed, compiled []ed25519.Publi
 	return next, nil
 }
 
-// step verifies one roster against the state, without the expiry check: signature, format, seq
-// and key transition. A roster identical to the held one leaves the state as it is.
-func (s KeyState) step(d Signed, compiled []ed25519.PublicKey) (KeyState, error) {
+// step verifies one roster against the state at now, without the expiry check: signature (under
+// the current key, the pending next_key, or without state a compiled key), format, seq and key
+// transition. A roster identical to the held one leaves the state as it is.
+func (s KeyState) step(d Signed, compiled []ed25519.PublicKey, now uint64) (KeyState, error) {
 	r, err := ParseRoster(d.Bytes)
 	if err != nil {
 		return s, err
@@ -391,7 +441,7 @@ func (s KeyState) step(d Signed, compiled []ed25519.PublicKey) (KeyState, error)
 		case r.Seq < s.Held.Seq, r.Seq == s.Held.Seq && !bytes.Equal(r.Raw, s.Held.Raw):
 			return s, fmt.Errorf("%w: seq %d, held %d", ErrRosterRollback, r.Seq, s.Held.Seq)
 		case r.Seq == s.Held.Seq:
-			if !VerifyRosterSig(s.Current, d.Bytes, d.Sig) && !(s.Held.NextKey != nil && VerifyRosterSig(s.Held.NextKey, d.Bytes, d.Sig)) {
+			if !VerifyRosterSig(s.Current, d.Bytes, d.Sig) {
 				return s, ErrRosterSignature
 			}
 			return s, nil // the roster already held
@@ -402,6 +452,9 @@ func (s KeyState) step(d Signed, compiled []ed25519.PublicKey) (KeyState, error)
 	case s.Current != nil && VerifyRosterSig(s.Current, d.Bytes, d.Sig):
 		key = s.Current
 	case s.Current != nil && s.Held != nil && s.Held.NextKey != nil && VerifyRosterSig(s.Held.NextKey, d.Bytes, d.Sig):
+		if s.Pending(now) == nil {
+			return s, fmt.Errorf("%w: the held roster (seq %d) named it until %d, now %d", ErrRosterKeyVoid, s.Held.Seq, s.Held.Expires+ExpiryGrace, now)
+		}
 		key = s.Held.NextKey
 	case s.Current == nil:
 		for _, k := range compiled {
@@ -414,5 +467,5 @@ func (s KeyState) step(d Signed, compiled []ed25519.PublicKey) (KeyState, error)
 	if key == nil {
 		return s, ErrRosterSignature
 	}
-	return KeyState{Current: key, Held: r, HeldSig: append([]byte(nil), d.Sig...)}, nil
+	return KeyState{Current: key, Held: r, HeldSig: append([]byte(nil), d.Sig...), Epoch: s.Epoch}, nil
 }

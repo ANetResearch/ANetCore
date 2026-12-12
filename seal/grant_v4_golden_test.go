@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"reflect"
 	"testing"
+
+	"github.com/ANetResearch/ANetCore/coredet"
 )
 
 // fileGrant2 is the GRANT-2 vector of connectivity v2 (Grant keys 5, 7 and 8 under wire 4), written
@@ -131,4 +133,68 @@ func TestGRANT_2(t *testing.T) {
 			t.Errorf("no case for step %q", s)
 		}
 	}
+}
+
+// FuzzGrantDecode drives the strict Grant decoder alone (no signature work, so it covers far
+// more inputs per second than FuzzGrant), seeded with the GRANT-2 grants and cases. Whatever it
+// keeps is its own canonical encoding (with the retired key 5 added back when it was present),
+// has a PeerCred that re-encodes to the same value, and at most two distinct key 8 entries none
+// equal to the home hub.
+func FuzzGrantDecode(f *testing.F) {
+	var v vecGrant2
+	readVector(f, fileGrant2, &v)
+	for _, g := range v.Grants {
+		f.Add([]byte(g.Grant))
+	}
+	for _, c := range v.Cases {
+		f.Add([]byte(c.Grant))
+	}
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		g, p2p, err := decodeGrant(raw)
+		if err != nil {
+			if g != nil {
+				t.Fatal("a refusal returned a grant")
+			}
+			return
+		}
+		m, err := decodeFields(raw)
+		if err != nil {
+			t.Fatalf("kept a grant whose map does not decode: %v", err)
+		}
+		w := *g
+		re, err := coredet.Marshal(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p2p {
+			rm, err := decodeFields(re)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rm[5] = m[5]
+			if re, err = coredet.Marshal(rm); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !bytes.Equal(re, raw) {
+			t.Fatalf("kept %x, which encodes to %x", raw, re)
+		}
+		if g.Peer != nil {
+			pb, err := g.Peer.Marshal()
+			if err != nil || !bytes.Equal(pb, m[7]) {
+				t.Fatalf("kept a PeerCred that does not re-encode: %v", err)
+			}
+		}
+		if g.Mbox != nil {
+			l := *g.Mbox
+			if len(l) > MaxMboxEntries || (len(l) == 2 && l[0] == l[1]) {
+				t.Fatalf("kept key 8 %v", l)
+			}
+			for _, a := range l {
+				if a == g.Home {
+					t.Fatal("kept key 8 naming the home hub")
+				}
+			}
+		}
+	})
 }

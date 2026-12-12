@@ -41,7 +41,6 @@ func TestParseRosterRules(t *testing.T) {
 		"unknown top-level member": {`"next_key":""`, `"next_key":"","x-new":{"a":[1,2]}`},
 		"unknown hub member":       {`"region":"cn-east"`, `"region":"cn-east","weight":3`},
 		"next key":                 {`"next_key":""`, `"next_key":"` + key2 + `"`},
-		"api with :443":            {`"api":"https://hub.agentnetwork.org.cn"`, `"api":"https://hub.agentnetwork.org.cn:443"`},
 		"no relay, no roles":       {`"relay":"https://hub2.agentnetwork.org.cn:8443/","qad_port":7842,"region":"cn-north","roles":["mailbox","relay","seed"]`, `"region":"cn-north","roles":[]`},
 		"30 days exactly":          {`"expires":1769817600000`, `"expires":1769817600000`},
 		"issued equals expires":    {`"expires":1769817600000`, `"expires":1767225600000`},
@@ -71,6 +70,9 @@ func TestParseRosterRules(t *testing.T) {
 		"hubs not an array":        {`"hubs":[{"aid":"bafyreicg3paeuo2nt4n575adgnovtr2y7aizti7643fxhk6zbmiaaa7q7y","api":"https://hub.agentnetwork.org.cn","relay":"https://hub.agentnetwork.org.cn:8443/","qad_port":7842,"region":"cn-east","roles":["mailbox","relay","seed"]},`, `"hubs":{"aid":"bafyreicg3paeuo2nt4n575adgnovtr2y7aizti7643fxhk6zbmiaaa7q7y","api":"https://hub.agentnetwork.org.cn","relay":"https://hub.agentnetwork.org.cn:8443/","qad_port":7842,"region":"cn-east","roles":["mailbox","relay","seed"]},"y":[`},
 		"aid repeated":             {hub2AID, hubAID},
 		"api repeated":             {`"api":"https://hub2.agentnetwork.org.cn"`, `"api":"https://hub.agentnetwork.org.cn"`},
+		"api with :443 (rev 4)":    {`"api":"https://hub.agentnetwork.org.cn"`, `"api":"https://hub.agentnetwork.org.cn:443"`},
+		"api repeated with :443":   {`"api":"https://hub2.agentnetwork.org.cn"`, `"api":"https://hub.agentnetwork.org.cn:443"`},
+		"relay repeated with :443": {`"relay":"https://hub.agentnetwork.org.cn:8443/"`, `"relay":"https://hub.agentnetwork.org.cn/"`, `"relay":"https://hub2.agentnetwork.org.cn:8443/"`, `"relay":"https://hub.agentnetwork.org.cn:443/"`},
 		"relay repeated":           {`"relay":"https://hub2.agentnetwork.org.cn:8443/"`, `"relay":"https://hub.agentnetwork.org.cn:8443/"`},
 		"aid not an AID":           {hubAID, "hub.example"},
 		"api with a path":          {`"api":"https://hub.agentnetwork.org.cn"`, `"api":"https://hub.agentnetwork.org.cn/"`},
@@ -197,10 +199,11 @@ func TestKeyStateAccept(t *testing.T) {
 	}
 
 	// Chain: a party at s3 missed r5 (k1 -> k2) and r8 (k2 -> k3); r9 is signed by k3. The chain
-	// rosters are expired by now; only the final one must be fresh (rev 3, N-11).
+	// rosters are expired by now; only the final one must be fresh (rev 3, N-11). Both are still
+	// within their expires plus the grace, so their next keys are pending (rev 4).
 	r5 := signed(k1, rosterAt(5, t0, p2))
 	r8 := signed(k2, rosterAt(8, t0+day, p3))
-	later := t0 + MaxRosterLifetime + 10*day
+	later := t0 + MaxRosterLifetime + 3*day
 	r9 := signed(k3, rosterAt(9, later-day, nil))
 	if _, err := s3.Accept(r9, nil, nil, later); !errors.Is(err, ErrRosterSignature) {
 		t.Errorf("without the chain: %v", err)
@@ -232,6 +235,127 @@ func TestKeyStateAccept(t *testing.T) {
 	// Accept leaves the receiver unchanged.
 	if s3.Held.Seq != 3 || !s3.Current.Equal(p1) {
 		t.Fatal("Accept changed its receiver")
+	}
+}
+
+// The promotion window of a next_key (rev 4, C1 review F-1): pending until its introducing
+// roster's expires plus ExpiryGrace on the party's clock, void afterwards.
+func TestKeyStatePromotionWindow(t *testing.T) {
+	k1, kx := labelKey("k1"), labelKey("kx")
+	p1, px := k1.Public().(ed25519.PublicKey), kx.Public().(ed25519.PublicKey)
+	signed := func(k ed25519.PrivateKey, b []byte) Signed { return Signed{b, SignRoster(k, b)} }
+	compiled := []ed25519.PublicKey{p1}
+	t0 := uint64(vecTS)
+	window := t0 + MaxRosterLifetime + ExpiryGrace // the end of r5's window
+
+	r4 := signed(k1, rosterAt(4, t0-day, nil))
+	r5 := signed(k1, rosterAt(5, t0, px)) // introduces kx
+	r6 := signed(k1, rosterAt(6, t0+day, nil))
+	at5, err := KeyState{}.Accept(r4, nil, compiled, t0)
+	if err == nil {
+		at5, err = at5.Accept(r5, nil, nil, t0)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	at6, err := at5.Accept(r6, nil, nil, t0+day)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The F-1 scenario: a year later chain = [r5] and r7 under kx, issued that day.
+	yearLater := t0 + 365*day
+	r7late := signed(kx, rosterAt(7, yearLater-day, nil))
+	if _, err := at5.Accept(r7late, []Signed{r5}, nil, yearLater); !errors.Is(err, ErrRosterKeyVoid) {
+		t.Errorf("party at seq 5, a year later: %v", err)
+	}
+	if _, err := at5.Accept(r7late, nil, nil, yearLater); !errors.Is(err, ErrRosterKeyVoid) {
+		t.Errorf("party at seq 5, a year later, no chain: %v", err)
+	}
+	if _, err := (KeyState{}).Accept(r7late, []Signed{r5}, compiled, yearLater); !errors.Is(err, ErrRosterKeyVoid) {
+		t.Errorf("fresh party with k1 compiled, a year later: %v", err)
+	}
+	// Within the window the same transition is accepted by the party at seq 5, and refused once
+	// r6 (which omits kx) is held.
+	r7 := signed(kx, rosterAt(7, t0+2*day, nil))
+	if s, err := at5.Accept(r7, nil, nil, t0+2*day); err != nil || !s.Current.Equal(px) {
+		t.Errorf("within the window: %v", err)
+	}
+	if s, err := (KeyState{}).Accept(r7, []Signed{r5}, compiled, t0+2*day); err != nil || !s.Current.Equal(px) {
+		t.Errorf("fresh party within the window: %v", err)
+	}
+	if _, err := at6.Accept(r7, nil, nil, t0+2*day); !errors.Is(err, ErrRosterSignature) {
+		t.Errorf("after r6 omitted kx: %v", err)
+	}
+	if _, err := at6.Accept(r7, []Signed{r5}, nil, t0+2*day); !errors.Is(err, ErrRosterChain) {
+		t.Errorf("after r6, with r5 as chain: %v", err)
+	}
+	if at6.Pending(t0+2*day) != nil {
+		t.Error("r6 left kx pending")
+	}
+	// A promotion after the window is refused although the promoting roster's issued lies inside
+	// the window: the window is judged by the party's clock.
+	backdated := signed(kx, rosterAt(7, t0+10*day, nil)) // expires t0+40 days, not expired below
+	if _, err := at5.Accept(backdated, nil, nil, window+1); !errors.Is(err, ErrRosterKeyVoid) {
+		t.Errorf("back-dated promotion after the window: %v", err)
+	}
+	if _, err := at5.Accept(backdated, nil, nil, window); err != nil {
+		t.Errorf("promotion at the end of the window: %v", err)
+	}
+	// The held roster's next_key becomes void after its grace without any newer roster.
+	if !at5.Pending(window).Equal(px) || at5.Pending(window+1) != nil {
+		t.Errorf("Pending at the end of the window %x, after it %x", at5.Pending(window), at5.Pending(window+1))
+	}
+	// A chain element that names no key used by the next element is refused: r6 names nothing,
+	// and r5 names kx while the final roster is signed by k1.
+	r8k1 := signed(k1, rosterAt(8, t0+2*day, nil))
+	if _, err := (KeyState{}).Accept(r8k1, []Signed{r6}, compiled, t0+2*day); !errors.Is(err, ErrRosterChain) {
+		t.Errorf("chain element naming no key: %v", err)
+	}
+	if _, err := (KeyState{}).Accept(r8k1, []Signed{r5}, compiled, t0+2*day); !errors.Is(err, ErrRosterChain) {
+		t.Errorf("chain element naming a key the final roster does not use: %v", err)
+	}
+	// A repeated next_key extends the window to the repeating roster.
+	r6again := signed(k1, rosterAt(6, t0+20*day, px)) // expires t0+50 days
+	again, err := at5.Accept(r6again, nil, nil, t0+20*day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	afterFirst := window + 5*day // past r5's window, inside r6again's
+	r7after := signed(kx, rosterAt(7, afterFirst-day, nil))
+	if s, err := again.Accept(r7after, nil, nil, afterFirst); err != nil || !s.Current.Equal(px) {
+		t.Errorf("promotion in the extended window: %v", err)
+	}
+	if _, err := (KeyState{}).Accept(r7after, []Signed{r6again}, compiled, afterFirst); err != nil {
+		t.Errorf("fresh party, chain with the repeating roster: %v", err)
+	}
+	if _, err := (KeyState{}).Accept(r7after, []Signed{r5}, compiled, afterFirst); !errors.Is(err, ErrRosterKeyVoid) {
+		t.Errorf("fresh party, chain with only the first introducing roster: %v", err)
+	}
+	// The current key is never void: k1 keeps signing long after every window.
+	if _, err := at6.Accept(signed(k1, rosterAt(9, yearLater-day, nil)), nil, nil, yearLater); err != nil {
+		t.Errorf("current key a year later: %v", err)
+	}
+}
+
+// The key epoch (rev 4, rule 7): a binary of a higher epoch discards the key state and the held
+// roster; an equal or lower one keeps them; Accept keeps the epoch.
+func TestStartKeyStateEpoch(t *testing.T) {
+	k1 := labelKey("k1")
+	p1 := k1.Public().(ed25519.PublicKey)
+	t0 := uint64(vecTS)
+	b := rosterAt(1, t0, nil)
+	s, err := KeyState{Epoch: 3}.Accept(Signed{b, SignRoster(k1, b)}, nil, []ed25519.PublicKey{p1}, t0)
+	if err != nil || s.Epoch != 3 || s.Held == nil {
+		t.Fatalf("accept: %+v %v", s, err)
+	}
+	if got := StartKeyState(s, 4); got.Current != nil || got.Held != nil || got.HeldSig != nil || got.Epoch != 4 {
+		t.Errorf("higher epoch kept %+v", got)
+	}
+	for _, e := range []uint64{3, 2, 0} {
+		if got := StartKeyState(s, e); got.Epoch != 3 || got.Held != s.Held || !got.Current.Equal(p1) {
+			t.Errorf("epoch %d changed the state: %+v", e, got)
+		}
 	}
 }
 

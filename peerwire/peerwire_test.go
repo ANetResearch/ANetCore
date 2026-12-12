@@ -325,3 +325,47 @@ func TestEveryStrictDecoderRefusesNullAndUndefined(t *testing.T) {
 		t.Error(p)
 	}
 }
+
+// Guards from the independent review (F-6, F-7): a responder key that is not 32 bytes gives no
+// knock and matches nothing; CopyEnvelope refuses a size outside 1..MaxEnvelopeSize before it
+// reads; a peer key file above its bound is refused before decoding.
+func TestReviewGuards(t *testing.T) {
+	ks := []byte{0, 4, 0x11, 0xec, 0, 0}
+	for _, key := range []ed25519.PublicKey{nil, {}, make([]byte, 31), make([]byte, 33)} {
+		if k := Knock(key, 1767225600, ks); k != "" {
+			t.Errorf("Knock with a %d-byte key = %q", len(key), k)
+		}
+		if KnockMatches("", key, 1767225600, ks) {
+			t.Errorf("KnockMatches with a %d-byte key and an empty SNI", len(key))
+		}
+		// The knock anyone could compute under the empty key is refused too.
+		var empty ed25519.PublicKey = make([]byte, 32)
+		if KnockMatches(Knock(empty, 1767225600, ks), key, 1767225600, ks) {
+			t.Errorf("KnockMatches with a %d-byte key", len(key))
+		}
+	}
+	for _, size := range []uint64{0, MaxEnvelopeSize + 1, 1 << 63, ^uint64(0)} {
+		r := &countingReader{}
+		if err := CopyEnvelope(io.Discard, r, size); !errors.Is(err, ErrDeliver) || r.n != 0 {
+			t.Errorf("CopyEnvelope size %d: %v after %d bytes read", size, err, r.n)
+		}
+	}
+	if err := CopyEnvelope(io.Discard, bytes.NewReader([]byte{1}), 1); err != nil {
+		t.Errorf("one byte: %v", err)
+	}
+	f, err := NewPeerKeyFile(bytes.NewReader(make([]byte, 32)), 1767225600000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.Marshal()
+	if err != nil || len(b) > MaxPeerKeyFileBytes {
+		t.Fatalf("%d bytes, %v", len(b), err)
+	}
+	if _, err := UnmarshalPeerKeyFile(append(b, make([]byte, MaxPeerKeyFileBytes)...)); !errors.Is(err, ErrPeerKeyFile) {
+		t.Errorf("oversized file: %v", err)
+	}
+}
+
+type countingReader struct{ n int }
+
+func (c *countingReader) Read(p []byte) (int, error) { c.n += len(p); return len(p), nil }

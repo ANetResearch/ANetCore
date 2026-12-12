@@ -54,8 +54,15 @@ func (f *PeerKeyFile) Marshal() ([]byte, error) {
 	return coredet.Marshal(f)
 }
 
-// UnmarshalPeerKeyFile decodes the file strictly: keys 1-3, v = 1, a 32-byte seed, canonical.
+// MaxPeerKeyFileBytes bounds the peer key file (it is 48 bytes for a creation time in milliseconds).
+const MaxPeerKeyFileBytes = 64
+
+// UnmarshalPeerKeyFile decodes the file strictly: at most MaxPeerKeyFileBytes, keys 1-3, v = 1, a
+// 32-byte seed, canonical.
 func UnmarshalPeerKeyFile(b []byte) (*PeerKeyFile, error) {
+	if len(b) > MaxPeerKeyFileBytes {
+		return nil, fmt.Errorf("%w: %d bytes, over %d", ErrPeerKeyFile, len(b), MaxPeerKeyFileBytes)
+	}
 	var f PeerKeyFile
 	if err := coredet.UnmarshalStrict(b, &f); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrPeerKeyFile, err)
@@ -96,7 +103,13 @@ var knockEncoding = base32.NewEncoding("0123456789abcdefghijklmnopqrstuv").WithP
 // 2-byte client_shares length and every KeyShareEntry), so a knock copied into a ClientHello
 // with another key share does not verify. The responder recomputes it for the current and the
 // two adjacent hours.
+//
+// A responder key that is not 32 bytes gives "" (an HMAC under a short or empty key is one anyone
+// can compute).
 func Knock(responder ed25519.PublicKey, unixSec uint64, keyShare []byte) string {
+	if len(responder) != ed25519.PublicKeySize {
+		return ""
+	}
 	ks := sha256.Sum256(keyShare)
 	m := hmac.New(sha256.New, responder)
 	m.Write([]byte(KnockLabel))
@@ -110,6 +123,9 @@ func Knock(responder ed25519.PublicKey, unixSec uint64, keyShare []byte) string 
 // KnockMatches reports whether sni is the knock for responder and keyShare in the hour of
 // unixSec or one of the two adjacent hours, in constant time per candidate.
 func KnockMatches(sni string, responder ed25519.PublicKey, unixSec uint64, keyShare []byte) bool {
+	if len(responder) != ed25519.PublicKeySize {
+		return false
+	}
 	ok := false
 	for _, d := range []int64{-3600, 0, 3600} {
 		t := int64(unixSec) + d

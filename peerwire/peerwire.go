@@ -195,8 +195,12 @@ func ReadDeliver(r io.Reader) (*LinkDeliver, error) {
 }
 
 // CopyEnvelope copies exactly size envelope bytes from r to w and then requires the end of the
-// stream: fewer bytes are ErrShort, more are ErrTrailing (both CodeBad).
+// stream: fewer bytes are ErrShort, more are ErrTrailing (both CodeBad). A size outside
+// 1..MaxEnvelopeSize is ErrDeliver before anything is read.
 func CopyEnvelope(w io.Writer, r io.Reader, size uint64) error {
+	if size < 1 || size > MaxEnvelopeSize {
+		return fmt.Errorf("%w: size %d is not 1..%d", ErrDeliver, size, MaxEnvelopeSize)
+	}
 	n, err := io.CopyN(w, r, int64(size))
 	if err != nil {
 		if errors.Is(err, io.EOF) {

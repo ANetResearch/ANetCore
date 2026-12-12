@@ -50,7 +50,7 @@ func TestVerifyRecord(t *testing.T) {
 	s := newRecScene(t)
 	kel := s.hub.KEL()
 	good := s.signed(s.doc(t))
-	r, held, err := VerifyRecord(s.roster, good, kel, Held{}, nil, s.now)
+	r, held, err := VerifyRecord(s.roster, good, kel, Held{}, NewTokenKeyLog(), s.hub.AID(), s.now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,22 +108,22 @@ func TestVerifyRecord(t *testing.T) {
 			roster, _ = ParseRoster([]byte(roster1))
 			c.want = ErrRecord
 		}
-		if _, _, err := VerifyRecord(roster, c.rec, c.kel, c.held, nil, c.now); !errors.Is(err, c.want) {
+		if _, _, err := VerifyRecord(roster, c.rec, c.kel, c.held, NewTokenKeyLog(), s.hub.AID(), c.now); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", name, err, c.want)
 		}
 	}
 	// At the edges: exp itself, ts exactly MaxRecordSkew ahead, the held record again.
 	for _, now := range []uint64{vecTS + 2*hour, vecTS - MaxRecordSkew} {
-		if _, _, err := VerifyRecord(s.roster, good, kel, Held{}, nil, now); err != nil {
+		if _, _, err := VerifyRecord(s.roster, good, kel, Held{}, NewTokenKeyLog(), s.hub.AID(), now); err != nil {
 			t.Errorf("at %d: %v", now, err)
 		}
 	}
-	if _, _, err := VerifyRecord(s.roster, good, kel, Held{KEL: kel, Record: r}, nil, s.now); err != nil {
+	if _, _, err := VerifyRecord(s.roster, good, kel, Held{KEL: kel, Record: r}, NewTokenKeyLog(), s.hub.AID(), s.now); err != nil {
 		t.Errorf("the held record again: %v", err)
 	}
 	// A record without relay (the roster's relay is optional in a record), push on the api host only.
 	if _, _, err := VerifyRecord(s.roster, s.signed(s.doc(t, `"relay":{"url":"https://hub.agentnetwork.org.cn:8443/","qad_port":7842,"state":"up"},`, ``,
-		`["wss://hub.agentnetwork.org.cn:8443/v4/push","wss://hub.agentnetwork.org.cn/v4/push"]`, `["wss://hub.agentnetwork.org.cn/v4/push"]`)), kel, Held{}, nil, s.now); err != nil {
+		`["wss://hub.agentnetwork.org.cn:8443/v4/push","wss://hub.agentnetwork.org.cn/v4/push"]`, `["wss://hub.agentnetwork.org.cn/v4/push"]`)), kel, Held{}, NewTokenKeyLog(), s.hub.AID(), s.now); err != nil {
 		t.Errorf("without relay: %v", err)
 	}
 }
@@ -146,82 +146,228 @@ func TestVerifyRecordKEL(t *testing.T) {
 	cur := s.hub.KEL()
 	newSigned := s.signed(s.doc(t, `"seq":7`, `"seq":8`))
 	// The served KEL extends the held one: the new key signs.
-	if _, use, err := VerifyRecord(s.roster, newSigned, cur, Held{KEL: old}, nil, s.now); err != nil || len(use) != len(cur) {
+	if _, use, err := VerifyRecord(s.roster, newSigned, cur, Held{KEL: old}, NewTokenKeyLog(), s.hub.AID(), s.now); err != nil || len(use) != len(cur) {
 		t.Fatalf("extended KEL: %v", err)
 	}
 	// A record signed by the retired key is refused once the longer KEL is known, from either side.
-	if _, _, err := VerifyRecord(s.roster, oldSigned, old, Held{KEL: cur}, nil, s.now); !errors.Is(err, ErrRecord) {
+	if _, _, err := VerifyRecord(s.roster, oldSigned, old, Held{KEL: cur}, NewTokenKeyLog(), s.hub.AID(), s.now); !errors.Is(err, ErrRecord) {
 		t.Errorf("old key, served prefix: %v", err)
 	}
-	if _, _, err := VerifyRecord(s.roster, oldSigned, cur, Held{}, nil, s.now); !errors.Is(err, ErrRecord) {
+	if _, _, err := VerifyRecord(s.roster, oldSigned, cur, Held{}, NewTokenKeyLog(), s.hub.AID(), s.now); !errors.Is(err, ErrRecord) {
 		t.Errorf("old key, longer KEL served: %v", err)
 	}
 	// The new record with the held longer KEL and a served prefix still verifies.
-	if _, use, err := VerifyRecord(s.roster, newSigned, old, Held{KEL: cur}, nil, s.now); err != nil || len(use) != len(cur) {
+	if _, use, err := VerifyRecord(s.roster, newSigned, old, Held{KEL: cur}, NewTokenKeyLog(), s.hub.AID(), s.now); err != nil || len(use) != len(cur) {
 		t.Errorf("served prefix: %v", err)
 	}
 	// A fork: two different rotations at the same seq.
-	if _, _, err := VerifyRecord(s.roster, newSigned, fork, Held{KEL: cur}, nil, s.now); !errors.Is(err, ErrKELFork) {
+	if _, _, err := VerifyRecord(s.roster, newSigned, fork, Held{KEL: cur}, NewTokenKeyLog(), s.hub.AID(), s.now); !errors.Is(err, ErrKELFork) {
 		t.Errorf("fork: %v", err)
 	}
-	if _, err := ChooseKEL(cur, old); err != nil {
+	if _, err := ChooseKEL(s.hub.AID(), cur, old); err != nil {
 		t.Errorf("ChooseKEL prefix: %v", err)
 	}
-	if got, err := ChooseKEL(old, cur, old); err != nil || len(got) != len(cur) {
+	if got, err := ChooseKEL(s.hub.AID(), old, cur, old); err != nil || len(got) != len(cur) {
 		t.Errorf("ChooseKEL longest: %v", err)
 	}
-	if _, err := ChooseKEL(cur, fork); !errors.Is(err, ErrKELFork) {
+	if _, err := ChooseKEL(s.hub.AID(), cur, fork); !errors.Is(err, ErrKELFork) {
 		t.Errorf("ChooseKEL fork: %v", err)
 	}
-	if _, err := ChooseKEL(); err == nil {
+	if _, err := ChooseKEL(s.hub.AID()); err == nil {
 		t.Error("ChooseKEL of nothing")
+	}
+	// Another hub's valid KEL served beside the record, or among the candidates, is a bad answer,
+	// never a fork against this hub (F-3).
+	foreign, err := identitytest.Hub()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := VerifyRecord(s.roster, newSigned, foreign.KEL(), Held{KEL: cur}, NewTokenKeyLog(), s.hub.AID(), s.now); !errors.Is(err, ErrRecord) || errors.Is(err, ErrKELFork) {
+		t.Errorf("foreign KEL served: %v", err)
+	}
+	if _, _, err := VerifyRecord(s.roster, newSigned, cur, Held{KEL: foreign.KEL()}, NewTokenKeyLog(), s.hub.AID(), s.now); !errors.Is(err, ErrRecord) || errors.Is(err, ErrKELFork) {
+		t.Errorf("foreign KEL held: %v", err)
+	}
+	if _, err := ChooseKEL(s.hub.AID(), cur, foreign.KEL()); !errors.Is(err, ErrRecord) || errors.Is(err, ErrKELFork) {
+		t.Errorf("ChooseKEL with a foreign KEL: %v", err)
+	}
+	if _, err := ChooseKEL(foreign.AID(), foreign.KEL()); err != nil {
+		t.Errorf("ChooseKEL of the foreign hub itself: %v", err)
 	}
 	broken := append([]identity.SignedEvent{}, cur...)
 	broken[1].Sig = bytes.Repeat([]byte{1}, 64)
-	if _, err := ChooseKEL(broken); err == nil {
+	if _, err := ChooseKEL(s.hub.AID(), broken); err == nil {
 		t.Error("ChooseKEL took a KEL that does not replay")
 	}
 	// A deactivated hub signs no record.
 	if err := identitytest.Deactivate(s.hub, identity.SuiteInceptionTS+3000); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := VerifyRecord(s.roster, s.signed(s.doc(t, `"seq":7`, `"seq":9`)), s.hub.KEL(), Held{KEL: cur}, nil, s.now); !errors.Is(err, ErrRecord) {
+	if _, _, err := VerifyRecord(s.roster, s.signed(s.doc(t, `"seq":7`, `"seq":9`)), s.hub.KEL(), Held{KEL: cur}, NewTokenKeyLog(), s.hub.AID(), s.now); !errors.Is(err, ErrRecord) {
 		t.Errorf("deactivated hub: %v", err)
 	}
 }
 
-// Token keys: pub is immutable per (hub, kid) (rev 3, N-3).
+// tokenPub2923 is TOKEN-1's key of week 2923: a valid element to swap in for kid 2922.
+const tokenPub2923 = "-muixuYChYgCywBNByIOQC9dzqfcDV_PFKK3fgtpv0I"
+
+// Token keys: pub is immutable per (hub, kid) (rev 3, N-3), and a signed equivocation is reported
+// as one whatever else is wrong with the record (rev 4, F-2).
 func TestRecordEquivocation(t *testing.T) {
 	s := newRecScene(t)
 	kel := s.hub.KEL()
+	hub := s.hub.AID()
 	good := s.signed(s.doc(t))
-	log := TokenKeyLog{}
-	r, _, err := VerifyRecord(s.roster, good, kel, Held{}, log, s.now)
+	log := NewTokenKeyLog()
+	r, _, err := VerifyRecord(s.roster, good, kel, Held{}, log, hub, s.now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	log.Add(r)
-	if len(log) != 2 {
-		t.Fatalf("log %v", log)
+	if len(log.Entries()) != 2 {
+		t.Fatalf("log %v", log.Entries())
 	}
 	// The same keys in a later record: accepted.
-	if _, _, err := VerifyRecord(s.roster, s.signed(s.doc(t, `"seq":7`, `"seq":8`)), kel, Held{Record: r}, log, s.now); err != nil {
+	if _, _, err := VerifyRecord(s.roster, s.signed(s.doc(t, `"seq":7`, `"seq":8`)), kel, Held{Record: r}, log, hub, s.now); err != nil {
 		t.Fatal(err)
 	}
-	// Another key for kid 2922 in a later, validly signed record: refused, alarm.
-	swapped := s.doc(t, `"seq":7`, `"seq":8`, `"pub":"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"pub":"`+b64u(bytes.Repeat([]byte{9}, 32))+`"`)
-	if _, _, err := VerifyRecord(s.roster, s.signed(swapped), kel, Held{Record: r}, log, s.now); !errors.Is(err, ErrEquivocation) {
-		t.Errorf("changed pub: %v", err)
+	swap := func(pairs ...string) []byte {
+		return s.doc(t, append([]string{`"pub":"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"pub":"` + tokenPub2923 + `"`}, pairs...)...)
+	}
+	for name, c := range map[string]struct {
+		doc    []byte
+		now    uint64
+		source string
+	}{
+		"later seq":              {swap(`"seq":7`, `"seq":8`), s.now, hub},
+		"lower seq":              {swap(`"seq":7`, `"seq":6`), s.now, hub},
+		"same seq":               {swap(), s.now, hub},
+		"expired":                {swap(`"seq":7`, `"seq":9`), vecTS + 2*hour + 1, hub},
+		"api not the roster's":   {swap(`"api":"https://hub.agentnetwork.org.cn"`, `"api":"https://hub3.agentnetwork.org.cn"`), s.now, hub},
+		"ts ahead of the clock":  {swap(), vecTS - MaxRecordSkew - 1, hub},
+		"served by another hub":  {swap(`"seq":7`, `"seq":8`), s.now, hub2AID},
+		"lower seq, another hub": {swap(`"seq":7`, `"seq":5`), s.now, hub2AID},
+	} {
+		held := Held{KEL: kel, Record: r}
+		if _, _, err := VerifyRecord(s.roster, s.signed(c.doc), kel, held, log, c.source, c.now); !errors.Is(err, ErrEquivocation) {
+			t.Errorf("%s: %v, want ErrEquivocation", name, err)
+		}
+	}
+	// Without a valid signature it is no equivocation, only a refused record.
+	other := labelKey("other hub key")
+	if _, _, err := VerifyRecord(s.roster, Signed{swap(), ed25519.Sign(other, RecordMessage(swap()))}, kel, Held{}, log, hub, s.now); !errors.Is(err, ErrRecord) || errors.Is(err, ErrEquivocation) {
+		t.Errorf("unsigned swap: %v", err)
+	}
+	// Nothing of a refused record reaches the log: the stored keys and their sources are unchanged.
+	if p, _ := log.TokenKey(hub, 2922); !bytes.Equal(p, r.TokenKey(2922)) {
+		t.Error("a refused record changed a stored key")
+	}
+	if _, ok := log.Confirmed(hub, 2922); ok {
+		t.Error("a refused record served by another hub confirmed the key")
 	}
 	// Another hub with its own key for the same kid is no equivocation.
 	if _, ok := log.TokenKey(hub2AID, 2922); ok {
 		t.Error("log has a key for another hub")
 	}
-	// Add never overwrites.
-	r2, _ := ParseRecord(swapped)
-	log.Add(r2)
-	if p, _ := log.TokenKey(s.hub.AID(), 2922); !bytes.Equal(p, r.TokenKey(2922)) {
-		t.Error("Add overwrote a stored key")
+	// The internal add refuses a changed key and changes nothing.
+	r2, err := ParseRecord(swap())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.add(r2, hub2AID); !errors.Is(err, ErrEquivocation) {
+		t.Errorf("add of a changed key: %v", err)
+	}
+	if _, ok := log.Confirmed(hub, 2923); ok {
+		t.Error("a refused add left a source behind")
+	}
+}
+
+// The log is mandatory (rev 4, F-4): a nil or zero log is refused, and a source must be a roster
+// hub.
+func TestVerifyRecordNeedsTheLog(t *testing.T) {
+	s := newRecScene(t)
+	good := s.signed(s.doc(t))
+	for name, log := range map[string]*TokenKeyLog{"nil": nil, "zero value": {}} {
+		if _, _, err := VerifyRecord(s.roster, good, s.hub.KEL(), Held{}, log, s.hub.AID(), s.now); err == nil {
+			t.Errorf("%s log accepted", name)
+		}
+	}
+	outsider := "bafyreihnnooeomsi5widaw5oc2xiisivmuipzalyxxb7mybqwu4uj7ipay" // not in the roster
+	for _, src := range []string{"", "hub", outsider} {
+		log := NewTokenKeyLog()
+		if _, _, err := VerifyRecord(s.roster, good, s.hub.KEL(), Held{}, log, src, s.now); !errors.Is(err, ErrRecord) || len(log.Entries()) != 0 {
+			t.Errorf("source %q: %v", src, err)
+		}
+	}
+}
+
+// The second-source rule (4.3.2, N-3, rev 4): a key is confirmed only when a roster hub other than
+// the issuing hub served it; the sightings are recorded by VerifyRecord, persisted and loaded.
+func TestTokenKeyLogConfirmed(t *testing.T) {
+	s := newRecScene(t)
+	hub := s.hub.AID()
+	kel := s.hub.KEL()
+	good := s.signed(s.doc(t))
+	log := NewTokenKeyLog()
+	r, _, err := VerifyRecord(s.roster, good, kel, Held{}, log, hub, s.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := log.Confirmed(hub, 2922); ok {
+		t.Error("confirmed by the issuing hub alone")
+	}
+	// The same record served by the second roster hub, here an older copy that the party's held
+	// record outranks: the record is refused for its seq, the sighting counts.
+	older := s.signed(s.doc(t, `"seq":7`, `"seq":6`))
+	if _, _, err := VerifyRecord(s.roster, older, kel, Held{KEL: kel, Record: r}, log, hub2AID, s.now); !errors.Is(err, ErrRecord) {
+		t.Fatalf("older copy: %v", err)
+	}
+	if p, ok := log.Confirmed(hub, 2922); !ok || !bytes.Equal(p, r.TokenKey(2922)) {
+		t.Error("not confirmed after a second roster hub served the same pair")
+	}
+	if p, ok := log.Confirmed(hub, 2923); !ok || !bytes.Equal(p, r.TokenKey(2923)) {
+		t.Error("the next week's key not confirmed")
+	}
+	if _, ok := log.Confirmed(hub, 2924); ok {
+		t.Error("a kid never seen is confirmed")
+	}
+	// A record the second hub serves that is not validly signed records nothing.
+	log2 := NewTokenKeyLog()
+	if _, _, err := VerifyRecord(s.roster, good, kel, Held{}, log2, hub, s.now); err != nil {
+		t.Fatal(err)
+	}
+	forged := Signed{good.Bytes, ed25519.Sign(labelKey("other hub key"), RecordMessage(good.Bytes))}
+	if _, _, err := VerifyRecord(s.roster, forged, kel, Held{}, log2, hub2AID, s.now); !errors.Is(err, ErrRecord) {
+		t.Fatalf("forged: %v", err)
+	}
+	if _, ok := log2.Confirmed(hub, 2922); ok {
+		t.Error("a forged record confirmed the key")
+	}
+	// Persisted and loaded again: the same entries and the same answers.
+	entries := log.Entries()
+	if len(entries) != 2 || len(entries[0].Via) != 2 {
+		t.Fatalf("entries %+v", entries)
+	}
+	again, err := LoadTokenKeyLog(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := again.Confirmed(hub, 2922); !ok || len(again.Entries()) != 2 {
+		t.Error("the loaded log differs")
+	}
+	for name, mut := range map[string]func([]TokenKeyEntry) []TokenKeyEntry{
+		"repeated (hub, kid)": func(e []TokenKeyEntry) []TokenKeyEntry { return append(e, e[0]) },
+		"hub not an AID":      func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Hub = "hub"; return e },
+		"no source":           func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Via = nil; return e },
+		"source not an AID":   func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Via = []string{"x"}; return e },
+		"pub the identity":    func(e []TokenKeyEntry) []TokenKeyEntry { e[0].Pub = make([]byte, 32); return e },
+	} {
+		if _, err := LoadTokenKeyLog(mut(log.Entries())); err == nil {
+			t.Errorf("LoadTokenKeyLog accepted: %s", name)
+		}
+	}
+	// Prune: weeks before the previous one go.
+	if n := log.Prune(2924 * TokenWeekMillis); n != 1 || len(log.Entries()) != 1 {
+		t.Errorf("Prune removed %d, left %d", n, len(log.Entries()))
 	}
 }
 
@@ -266,6 +412,9 @@ func TestParseRecordRules(t *testing.T) {
 		"kid two weeks ahead":      {`"kid":2923`, `"kid":2924`},
 		"pub 31 bytes":             {`"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"` + b64u(make([]byte, 31)) + `"`},
 		"pub padded":               {`"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4="`},
+		"pub the identity":         {`"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"` + b64u(make([]byte, 32)) + `"`},
+		"pub not an element":       {`"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"` + b64u(bytes.Repeat([]byte{9}, 32)) + `"`},
+		"pub not canonical (s=p)":  {`"MMvGZ0nzN8Fn3zLJSbcUoEIwSNx5P-kTLgeaSTd5Sk4"`, `"7f_______________________________________38"`},
 		"pub standard base64":      {`"-muixuYChYgCywBNByIOQC9dzqfcDV_PFKK3fgtpv0I"`, `"+muixuYChYgCywBNByIOQC9dzqfcDV/PFKK3fgtpv0I"`},
 		"seq above 2^53-1":         {`"seq":7`, `"seq":9007199254740992`},
 		"too large":                {`"seq":7,`, `"seq":7,"pad":"` + strings.Repeat("x", MaxRecordBytes) + `",`},

@@ -93,11 +93,26 @@ func (f *TokenFile) Marshal() ([]byte, error) {
 	if err := f.check(); err != nil {
 		return nil, err
 	}
-	return coredet.Marshal(f)
+	b, err := coredet.Marshal(f)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > MaxTokenFileBytes {
+		return nil, fmt.Errorf("%w: %d bytes, over %d", ErrTokenFile, len(b), MaxTokenFileBytes)
+	}
+	return b, nil
 }
 
-// UnmarshalTokenFile decodes the file strictly.
+// MaxTokenFileBytes bounds the token file: room for MaxTokensPerHub tokens of each of more than 40
+// hubs.
+const MaxTokenFileBytes = 64 << 10
+
+// UnmarshalTokenFile decodes the file strictly: at most MaxTokenFileBytes, canonical, in order, at
+// most MaxTokensPerHub tokens per hub.
 func UnmarshalTokenFile(b []byte) (*TokenFile, error) {
+	if len(b) > MaxTokenFileBytes {
+		return nil, fmt.Errorf("%w: %d bytes, over %d", ErrTokenFile, len(b), MaxTokenFileBytes)
+	}
 	var f TokenFile
 	if err := coredet.UnmarshalStrict(b, &f); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrTokenFile, err)
