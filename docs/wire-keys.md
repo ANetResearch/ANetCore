@@ -1262,7 +1262,7 @@ A detected local state rollback.
 
 #### PeerKeyFile
 
-<home>/node/peer.key, 0600: the node's peer endpoint key (connectivity v2 §3.5.2).
+<home>/node/peer.key, 0600: the node's peer endpoint key (connectivity v2 §3.5.2). The same encoding holds each endpoint key still to be withdrawn after a rotation, <home>/node/peer.key.withdraw-<h> (<h>: lowercase hex of the first 8 bytes of its public key), 0600, kept until no admission names its endpoint; such a file that does not decode, or that holds the current key, is removed.
 
 *closed: every unregistered key is refused.*
 
@@ -1343,6 +1343,33 @@ One hub's admission of the node's endpoint (an entry of PeerAdmitFile), as the l
 | 2 | `endpoint` | `bstr` (32 bytes) | required | the admitted endpoint ID (the node's peer key at the time of the admission) |
 | 3 | `exp` | `uint` | required | unix ms, as the hub answered (a full hour) |
 | 4 | `ts` | `uint` | required | unix ms: the ts of the admission request |
+
+#### PeerTokenPlanFile
+
+<home>/node/tokenplan.cbor, 0600: the token client's timing state per relay hub across restarts (connectivity v2 §4.3.2, N-4, N-9), so that a restart neither repeats the weekly issuance request, nor redeems within 10 to 60 minutes of an issuance, nor draws the re-admission time anew. Never leaves the node; holds no AID of a hosted identity, no endpoint ID, no token and no mark of which identity signed for a week's tokens (SR-5). Writing: entries in strictly increasing bytewise order of hub, at most one per hub; an empty array is valid. Reading: a file larger than 64 KiB, not strict CoreDet, with a key outside the closed key space, without key 1 or 2, or with v other than 1 is damaged and read as empty; the reader does not rely on the order, and for a hub that appears twice the later entry wins. A hub without an entry draws its earliest redemption anew, a uniformly random 10 to 60 minutes after the start.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `v` | `uint` | required | 1 |
+| 2 | `plans` | `[<PeerTokenPlan>]` | required | at most one entry per hub, in strictly increasing bytewise order of hub; may be empty |
+
+#### PeerTokenPlan
+
+One relay hub's entry of a PeerTokenPlanFile. A time or week of 0 means none. An entry with a key outside 1-7, a missing key 1-5, an empty hub, a value of the wrong type, or only one of keys 6 and 7 is ignored.
+
+*closed: every unregistered key is refused.*
+
+| Key | Name | Type | Presence | Notes |
+|---|---|---|---|---|
+| 1 | `hub` | `tstr` | required | AID of the relay hub (never of a hosted identity) |
+| 2 | `issued_kid` | `uint` | required | week of the last successful or quota-refused issuance at this hub (kid = floor(unix ms / 604800000)); 0 none |
+| 3 | `planned_kid` | `uint` | required | week for which issue_at was drawn |
+| 4 | `issue_at` | `uint` | required | unix ms: the drawn time of the weekly issuance request of planned_kid, uniformly random in the first three days of the week (a node that holds no unspent token for the hub requests at once); 0 none |
+| 5 | `redeem_after` | `uint` | required | unix ms: no redemption at this hub before this time: a uniformly random 10 to 60 minutes after an issuance (no delay in a build with the tag netbench); 0 none |
+| 6 | `readmit` | `uint` | if together with key 7: both or neither | unix ms: the drawn re-admission time, uniformly random while between 3 days and 1 day of the admission remain |
+| 7 | `readmit_exp` | `uint` | if together with key 6: both or neither | unix ms: the admission exp for which readmit was drawn; readmit applies only while the hub's PeerAdmission has this exp |
 
 ### ANet module objects
 
