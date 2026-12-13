@@ -33,10 +33,17 @@ vector or refusal changes; the Python cross-check reproduces every vector.
   the signature preimage on each side, and env_digest on each side); this host has no SHA
   instructions, so they cost about 31 ms each here and a fraction of that on hardware that has
   them.
-- **`SealedEnvelope.CT` from `ParseOuter` and `Open` shares memory with the envelope passed in,
-  and the byte strings of `Opened.Inner` share memory with the decrypted plaintext.** A caller
-  that changes the envelope bytes after parsing copies `CT` first. `KID`, `Enc` and every other
-  decoded value are copies as before.
+- **`SealedEnvelope.CT` from `ParseOuter` and `Open` may share memory with the envelope passed
+  in, and `Opened.Inner.Body`, `KEL` and `Keys` may share memory with the decrypted plaintext.**
+  They do when the value is large enough for the fast path. A caller that changes the envelope
+  bytes after parsing copies `CT` first; a kept `SealedEnvelope` or `CT` keeps the whole envelope
+  reachable, and a kept `Body`, `KEL` or `Keys` keeps the whole plaintext (body and pad) reachable,
+  so a caller that keeps one long copies it. `Inner.MID` and `Inner.Sig`, which callers keep, are
+  copies, as are `KID`, `Enc` and every other decoded value.
+- **`Seal` reads the body once.** It writes `inner.Body` into the inner encoding and signs over
+  the digest of that copy, so the signed body is the body sent even if the caller's slice changes
+  while the signer runs; the inner must still not change until `Seal` returns. This costs no copy:
+  the call above measured 168.5 ms after the change (median of five runs).
 - **The registry describes the daemon's payload storage (connectivity v2 section 4.4.5).** The
   storage section lists `outbox_blob(row_id, part, data)`, which keeps only part 2 (the current
   version's envelope) from schema 5; `ix_blob(id, ix, digest, refs, data)` with its segment
@@ -57,7 +64,9 @@ vector or refusal changes; the Python cross-check reproduces every vector.
   or repeated, trailing or missing bytes, text that is not UTF-8, nested repeated keys, tags,
   deep nesting) are decided alike by both paths; `marshalFields` writes the bytes of
   `coredet.Marshal` and fails when it fails; the one-pass Wrap is the padded Wrap; `EnvDigest`
-  is the general digest; a large message seals and opens on one layer and on two. The fuzz
+  is the general digest; a large message seals and opens on one layer and on two; a signer that
+  changes the caller's body still yields the body it signed; an opened `MID` and `Sig` share no
+  memory with the plaintext. The fuzz
   target `FuzzFastFieldsAgree` checks the same agreement (1.7 million inputs before release).
   The registry tests cover the payload storage and the admission `ts`.
 
