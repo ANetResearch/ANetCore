@@ -135,8 +135,10 @@ func rawBytes(m fieldMap, k uint64) ([]byte, error) {
 }
 
 // rawBytesView is rawBytes without the copy: the result shares memory with
-// the value in m. Open uses it for the layer-1 ciphertext and for the values
-// of the plaintexts it decrypted, which nothing else holds.
+// the value in m, which itself shares memory with the decoded input when
+// decodeFields took its fast path and is a copy otherwise. Open uses it for
+// the layer-1 ciphertext and for the large values of the plaintexts it
+// decrypted, which nothing else holds.
 func rawBytesView(m fieldMap, k uint64) ([]byte, error) {
 	if v, ok := bstrView(m[k]); ok {
 		return v, nil

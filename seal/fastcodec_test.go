@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/ANetResearch/ANetCore/coredet"
 	"github.com/fxamacker/cbor/v2"
@@ -434,3 +435,63 @@ func FuzzFastFieldsAgree(f *testing.F) {
 		agreeFields(t, "fuzz", b)
 	})
 }
+
+// Seal reads the body once and signs the digest of that copy: a signer that changes the
+// caller's body while it runs still yields an envelope whose body is the one signed.
+func TestSealSignsTheBodyItSends(t *testing.T) {
+	from, to := newParty(t), newParty(t)
+	for _, two := range []bool{false, true} {
+		in := innerFrom(t, from, to, t0)
+		in.Body = bytes.Repeat([]byte("signed body "), 50_000)
+		sent := bytes.Clone(in.Body)
+		ixKey, err := GenerateIXKey(SuiteX25519, in.IX, from.aid())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o SealOpts
+		if two {
+			o.PeerRK = ixKey.RK()
+		}
+		sign := func(pre []byte) ([]byte, uint64) {
+			clear(in.Body) // the caller reuses its buffer while the signer runs
+			return from.c.Sign(pre)
+		}
+		env, _, err := Seal(in, &to.kp.Public, sign, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := Open(withSession(t, env), to.aid(), to.ring(), ixLookupFunc(func([]byte) (*IXKey, error) { return ixKey, nil }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(op.Inner.Body, sent) {
+			t.Fatalf("two layers %v: the envelope carries another body than the one read at the start", two)
+		}
+		if err := VerifyInnerSig(&op.Inner, op.Preimage, op.KEL, t0); err != nil {
+			t.Fatalf("two layers %v: %v", two, err)
+		}
+	}
+}
+
+// The small byte strings of an opened inner a caller is likely to keep (mid, sig) are copies,
+// so keeping them does not keep the decrypted plaintext.
+func TestOpenedMIDAndSigAreCopies(t *testing.T) {
+	from, to := newParty(t), newParty(t)
+	in := innerFrom(t, from, to, t0)
+	in.Body = bytes.Repeat([]byte{3}, 100_000)
+	o := mustOpen(t, mustSeal(t, in, &to.kp.Public, from.c.Sign), to)
+	within := func(a, b []byte) bool { // a lies in b's backing array
+		if len(a) == 0 || cap(b) == 0 {
+			return false
+		}
+		bb := b[:cap(b)]
+		return &a[0] == &bb[0] || (uintptrOf(a) >= uintptrOf(bb) && uintptrOf(a) < uintptrOf(bb)+uintptr(len(bb)))
+	}
+	for name, v := range map[string][]byte{"mid": o.Inner.MID, "sig": o.Inner.Sig} {
+		if cap(v) != len(v) || within(v, o.Inner.Body) {
+			t.Errorf("%s shares memory with the plaintext", name)
+		}
+	}
+}
+
+func uintptrOf(b []byte) uintptr { return uintptr(unsafe.Pointer(unsafe.SliceData(b))) }
