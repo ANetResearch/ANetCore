@@ -16,12 +16,14 @@ The wire registry lists the token client's timing file, which ANet 0.4.0 writes 
   together or not at all, and 0 means none. Mode 0600; at most one entry per hub in increasing
   byte order; a damaged file reads as empty, a damaged entry is ignored and a repeated hub takes
   the later entry. The file holds no AID of a hosted identity, no endpoint ID, no token and no
-  mark of which identity signed for a week's tokens.
+  mark of which identity signed for a week's tokens, and it keeps no past time: `issue_at` is
+  written as 0 once that week's issuance has been made or refused, `redeem_after` as 0 once it has
+  passed, and keys 6 and 7 are omitted once the planned re-admission has been made.
 - **Tests.** The two objects and their keys; the bytes ANet writes pass the registry-driven strict
   check, and an entry with only one of keys 6 and 7, a missing or extra key, or an empty hub is
   refused; the path cache, admission and token plan entries hold no identity AID, signer mark or
-  token (SR-5). The golden index lists both objects as covered by no vector. `docs/wire-keys.md`
-  is regenerated.
+  token (SR-5), and the token plan states its clearing rule. The golden index lists both objects
+  as covered by no vector. `docs/wire-keys.md` is regenerated.
 
 ### Changed
 

@@ -212,5 +212,18 @@ func TestRegistryNodePeerFilesSR5(t *testing.T) {
 	}
 	if f := r.Object("PeerTokenPlanFile"); f == nil || !strings.Contains(f.Desc, "no AID of a hosted identity, no endpoint ID, no token and no mark of which identity signed") {
 		t.Error("PeerTokenPlanFile: the description does not state what the file never holds (SR-5)")
+	} else if !strings.Contains(f.Desc, "No past time is kept") || !strings.Contains(f.Desc, "never the time of a past signed issuance request") {
+		t.Error("PeerTokenPlanFile: the description does not state that no past time is kept (SR-5, rev 5)")
+	}
+	// (rev 5) the clearing rule on each time of the plan
+	for n, want := range map[int]string{
+		4: "written as 0 once the issuance of planned_kid has been made or refused",
+		5: "written as 0 once it has passed",
+		6: "omitted, with key 7, once that re-admission has been made",
+		7: "omitted, with key 6, once that re-admission has been made",
+	} {
+		if k := plan.Key(n); k == nil || !strings.Contains(k.Note, want) {
+			t.Errorf("PeerTokenPlan key %d: the note does not state %q", n, want)
+		}
 	}
 }
