@@ -1,5 +1,37 @@
 # Changelog
 
+## v0.17.3 - 2026-12-13
+
+The wire registry lists the token client's timing file, which ANet 0.4.0 writes under
+`<home>/node/`. No existing key, reason or golden vector changes.
+
+### Added
+
+- **`<home>/node/tokenplan.cbor` (`PeerTokenPlanFile`, `PeerTokenPlan`).** The token client's
+  timing state per relay hub across restarts (connectivity v2 section 4.3.2, N-4, N-9), so that a
+  restart neither repeats the weekly issuance request, nor redeems within 10 to 60 minutes of an
+  issuance, nor draws the re-admission time anew: `{1: v = 1, 2: plans}`, where each plan is
+  `{1: hub tstr (AID), 2: issued_kid uint, 3: planned_kid uint, 4: issue_at uint ms,
+  5: redeem_after uint ms, 6: readmit uint ms, 7: readmit_exp uint ms}`; keys 6 and 7 are present
+  together or not at all, and 0 means none. Mode 0600; at most one entry per hub in increasing
+  byte order; a damaged file reads as empty, a damaged entry is ignored and a repeated hub takes
+  the later entry. The file holds no AID of a hosted identity, no endpoint ID, no token and no
+  mark of which identity signed for a week's tokens, and it keeps no past time: `issue_at` is
+  written as 0 once that week's issuance has been made or refused, `redeem_after` as 0 once it has
+  passed, and keys 6 and 7 are omitted once the planned re-admission has been made.
+- **Tests.** The two objects and their keys; the bytes ANet writes pass the registry-driven strict
+  check, and an entry with only one of keys 6 and 7, a missing or extra key, or an empty hub is
+  refused; the path cache, admission and token plan entries hold no identity AID, signer mark or
+  token (SR-5), and the token plan states its clearing rule. The golden index lists both objects
+  as covered by no vector. `docs/wire-keys.md` is regenerated.
+
+### Changed
+
+- **`PeerKeyFile` describes the endpoint keys kept for withdrawal.** After a rotation the node
+  keeps each old endpoint key as `<home>/node/peer.key.withdraw-<h>` (`<h>`: lowercase hex of the
+  first 8 bytes of its public key), mode 0600, in the encoding of `peer.key`, until no admission
+  names its endpoint. Only the description changes.
+
 ## v0.17.2 - 2026-12-12
 
 The wire registry lists the node's two remaining peer files, which ANet 0.4.0 writes under

@@ -25,8 +25,16 @@ func checkClosed(r *wire.Registry, name string, b []byte) error {
 		return fmt.Errorf("%s: not a CoreDet map: %v", name, err)
 	}
 	for _, k := range o.ActiveKeys() {
-		if _, ok := m[uint64(k.N)]; !ok && k.Req == "must" {
+		_, has := m[uint64(k.N)]
+		if !has && k.Req == "must" {
 			return fmt.Errorf("%s: required key %d (%s) missing", name, k.N, k.Name)
+		}
+		// "together with key N: both or neither"
+		var other int
+		if _, err := fmt.Sscanf(k.Cond, "together with key %d", &other); err == nil {
+			if _, has2 := m[uint64(other)]; has != has2 {
+				return fmt.Errorf("%s: key %d (%s) without key %d", name, k.N, k.Name, other)
+			}
 		}
 	}
 	for n, raw := range m {
@@ -88,6 +96,9 @@ func TestRegistryNodePeerFiles(t *testing.T) {
 		{"PeerPath", "", []key{{1, "endpoint", "bstr", 32, "must"}, {2, "addr", "bstr", 0, "must"}, {3, "at", "uint", 0, "must"}, {4, "rtt_ms", "uint", 0, "may"}}},
 		{"PeerAdmitFile", "<home>/node/admit.cbor, 0600", []key{{1, "v", "uint", 0, "must"}, {2, "admissions", "[<PeerAdmission>]", 0, "must"}}},
 		{"PeerAdmission", "", []key{{1, "hub", "tstr", 0, "must"}, {2, "endpoint", "bstr", 32, "must"}, {3, "exp", "uint", 0, "must"}, {4, "ts", "uint", 0, "must"}}},
+		{"PeerTokenPlanFile", "<home>/node/tokenplan.cbor, 0600", []key{{1, "v", "uint", 0, "must"}, {2, "plans", "[<PeerTokenPlan>]", 0, "must"}}},
+		{"PeerTokenPlan", "", []key{{1, "hub", "tstr", 0, "must"}, {2, "issued_kid", "uint", 0, "must"}, {3, "planned_kid", "uint", 0, "must"},
+			{4, "issue_at", "uint", 0, "must"}, {5, "redeem_after", "uint", 0, "must"}, {6, "readmit", "uint", 0, "cond"}, {7, "readmit_exp", "uint", 0, "cond"}}},
 	} {
 		o := r.Object(c.object)
 		if o == nil {
@@ -133,6 +144,8 @@ func TestRegistryNodePeerFiles(t *testing.T) {
 		return enc(map[uint64]any{1: uint64(1), 2: entries})
 	}
 	const at, exp, ts = uint64(1767229200000), uint64(1767834000000), uint64(1767229212345)
+	const kid = at / 604800000
+	plans := admits // the same outer form: {1: v = 1, 2: [entry, ...]}
 	hub := "bafyreihub0000000000000000000000000000000000000000000000000"
 	for _, c := range []struct {
 		name, object string
@@ -153,10 +166,64 @@ func TestRegistryNodePeerFiles(t *testing.T) {
 		{"an admission with an empty hub", "PeerAdmitFile", admits(map[uint64]any{1: "", 2: ep1, 3: exp, 4: ts}), false},
 		{"an admission with key 5", "PeerAdmitFile", admits(map[uint64]any{1: hub, 2: ep1, 3: exp, 4: ts, 5: uint64(0)}), false},
 		{"an admission with a text exp", "PeerAdmitFile", admits(map[uint64]any{1: hub, 2: ep1, 3: "x", 4: ts}), false},
+		{"empty token plan", "PeerTokenPlanFile", plans(), true},
+		{"a plan without readmit", "PeerTokenPlanFile", plans(map[uint64]any{1: hub, 2: kid, 3: kid + 1, 4: at, 5: uint64(0)}), true},
+		{"a plan with readmit", "PeerTokenPlanFile", plans(map[uint64]any{1: hub, 2: kid, 3: kid, 4: at, 5: at + 1800000, 6: exp - 2*86400000, 7: exp}), true},
+		{"a plan with readmit only", "PeerTokenPlanFile", plans(map[uint64]any{1: hub, 2: kid, 3: kid, 4: at, 5: at, 6: exp}), false},
+		{"a plan with readmit_exp only", "PeerTokenPlanFile", plans(map[uint64]any{1: hub, 2: kid, 3: kid, 4: at, 5: at, 7: exp}), false},
+		{"a plan without redeem_after", "PeerTokenPlanFile", plans(map[uint64]any{1: hub, 2: kid, 3: kid, 4: at}), false},
+		{"a plan with key 8", "PeerTokenPlanFile", plans(map[uint64]any{1: hub, 2: kid, 3: kid, 4: at, 5: at, 8: uint64(0)}), false},
+		{"a plan with an empty hub", "PeerTokenPlanFile", plans(map[uint64]any{1: "", 2: kid, 3: kid, 4: at, 5: at}), false},
+		{"a token plan with key 3", "PeerTokenPlanFile", enc(map[uint64]any{1: uint64(1), 2: []map[uint64]any{}, 3: uint64(2)}), false},
 	} {
 		err := checkClosed(r, c.object, c.b)
 		if (err == nil) != c.ok {
 			t.Errorf("%s: %v, want ok = %v", c.name, err, c.ok)
+		}
+	}
+}
+
+// SR-5 (connectivity v2 4.3.2, rev 5): the node's peer files hold nothing that links a hosted
+// identity to the endpoint or marks which identity signed for a week's tokens. The only AIDs are
+// those of hubs, and the token plan holds no endpoint ID.
+func TestRegistryNodePeerFilesSR5(t *testing.T) {
+	r := reg(t)
+	for _, name := range []string{"PeerPath", "PeerAdmission", "PeerTokenPlan"} {
+		o := r.Object(name)
+		if o == nil {
+			t.Fatalf("object %s is not registered", name)
+		}
+		for _, k := range o.Keys {
+			for _, w := range []string{"aid", "identity", "signer", "sig", "token", "nonce", "out"} {
+				if k.Name == w || strings.HasPrefix(k.Name, w+"_") {
+					t.Errorf("%s key %d is named %q", name, k.N, k.Name)
+				}
+			}
+			if k.Type == "tstr" && (k.Name != "hub" || !strings.HasPrefix(k.Note, "AID of the relay hub")) {
+				t.Errorf("%s key %d (%s): a text value other than the relay hub's AID", name, k.N, k.Name)
+			}
+		}
+	}
+	plan := r.Object("PeerTokenPlan")
+	for _, k := range plan.Keys {
+		if k.Type != "uint" && k.Name != "hub" {
+			t.Errorf("PeerTokenPlan key %d (%s, %s): the plan holds only the hub and times", k.N, k.Name, k.Type)
+		}
+	}
+	if f := r.Object("PeerTokenPlanFile"); f == nil || !strings.Contains(f.Desc, "no AID of a hosted identity, no endpoint ID, no token and no mark of which identity signed") {
+		t.Error("PeerTokenPlanFile: the description does not state what the file never holds (SR-5)")
+	} else if !strings.Contains(f.Desc, "No past time is kept") || !strings.Contains(f.Desc, "never the time of a past signed issuance request") {
+		t.Error("PeerTokenPlanFile: the description does not state that no past time is kept (SR-5, rev 5)")
+	}
+	// (rev 5) the clearing rule on each time of the plan
+	for n, want := range map[int]string{
+		4: "written as 0 once the issuance of planned_kid has been made or refused",
+		5: "written as 0 once it has passed",
+		6: "omitted, with key 7, once that re-admission has been made",
+		7: "omitted, with key 6, once that re-admission has been made",
+	} {
+		if k := plan.Key(n); k == nil || !strings.Contains(k.Note, want) {
+			t.Errorf("PeerTokenPlan key %d: the note does not state %q", n, want)
 		}
 	}
 }
