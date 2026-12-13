@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ANetResearch/ANetCore/coredet"
@@ -156,12 +157,16 @@ type Cap struct {
 //
 //anet:wire SealedEnvelope
 type SealedEnvelope struct {
-	V      uint64  `cbor:"1,keyasint"` // EnvelopeVersion
-	To     string  `cbor:"2,keyasint"` // recipient AID
-	Suite  Suite   `cbor:"3,keyasint"`
-	KID    []byte  `cbor:"4,keyasint"` // KIDLen bytes, the recipient epoch key sealed to
-	Enc    []byte  `cbor:"5,keyasint"` // layer-1 HPKE encapsulated key
-	CT     []byte  `cbor:"6,keyasint"` // layer-1 ciphertext of the Wrap
+	V     uint64 `cbor:"1,keyasint"` // EnvelopeVersion
+	To    string `cbor:"2,keyasint"` // recipient AID
+	Suite Suite  `cbor:"3,keyasint"`
+	KID   []byte `cbor:"4,keyasint"` // KIDLen bytes, the recipient epoch key sealed to
+	Enc   []byte `cbor:"5,keyasint"` // layer-1 HPKE encapsulated key
+	// CT is the layer-1 ciphertext of the Wrap. From ParseOuter and Open it may share memory
+	// with the envelope bytes passed in (a large ciphertext is not copied): a caller that changes
+	// those bytes afterwards copies CT first, and a kept SealedEnvelope or CT keeps the whole
+	// envelope reachable, so a caller that keeps it long copies CT.
+	CT     []byte  `cbor:"6,keyasint"`
 	Access *Access `cbor:"7,keyasint,omitempty"`
 	// Exp is outer key 8, the expiry of a one-shot envelope; nil when the
 	// key is absent. When present it equals the inner exp (Open checks).
@@ -366,7 +371,8 @@ func ParseOuter(envelope []byte) (*SealedEnvelope, error) {
 	if e.Enc, err = rawBytes(fields, outerKeyEnc); err != nil {
 		return nil, failWrap(ReasonBadOuter, err, "")
 	}
-	if e.CT, err = rawBytes(fields, outerKeyCT); err != nil {
+	// CT is the bulk of the envelope; it is not copied (see SealedEnvelope.CT).
+	if e.CT, err = rawBytesView(fields, outerKeyCT); err != nil {
 		return nil, failWrap(ReasonBadOuter, err, "")
 	}
 	switch {
@@ -398,13 +404,23 @@ func EnvDigest(env []byte) ([32]byte, error) {
 		return [32]byte{}, failWrap(ReasonBadOuter, err, "decode")
 	}
 	delete(fields, outerKeyAccess)
-	b, err := coredet.Marshal(fields)
-	if err != nil {
-		return [32]byte{}, failWrap(ReasonBadOuter, err, "encode")
-	}
+	// The hash input is coredet(fields) as marshalFields writes it: the map head, then each key
+	// and its value as received, in key order. It is written into the hash piece by piece, so
+	// the ciphertext is hashed in place rather than copied into an encoding first. The fields
+	// decoded, so the map without key 7 encodes; marshalFields would add no refusal.
 	h := sha256.New()
 	h.Write([]byte(envDigestLabel))
-	h.Write(b)
+	keys := make([]uint64, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	head := appendHead(make([]byte, 0, 9), majorMap, uint64(len(keys)))
+	h.Write(head)
+	for _, k := range keys {
+		h.Write(appendHead(head[:0], majorUint, k))
+		h.Write(fields[k])
+	}
 	var d [32]byte
 	h.Sum(d[:0])
 	return d, nil
@@ -425,7 +441,7 @@ func SetAccess(env []byte, a *Access) ([]byte, error) {
 		return nil, failWrap(ReasonBadOuter, err, "decode")
 	}
 	fields[outerKeyAccess] = raw
-	out, err := coredet.Marshal(fields)
+	out, err := marshalFields(fields)
 	if err != nil {
 		return nil, failWrap(ReasonBadOuter, err, "encode")
 	}
@@ -489,6 +505,11 @@ type SealOpts struct {
 // context exists. The result is randomized: sealing the same inner twice
 // gives different bytes and a different ack_key. A retry of one envelope
 // resends the bytes from the first call.
+//
+// Seal reads inner.Body once, into the inner encoding, and signs over the
+// digest of that copy, so the signed body is the body sent even if the
+// caller's slice changes while the signer runs. The inner is still the
+// caller's for the whole call: no field of it may change until Seal returns.
 func Seal(inner *SealedInner, recipient *EncKey, sign SignFunc, o SealOpts) ([]byte, AckKey, error) {
 	return seal(inner, recipient, sign, o, nil)
 }
@@ -544,7 +565,9 @@ func seal(inner *SealedInner, recipient *EncKey, sign SignFunc, o SealOpts, hook
 			return nil, ack, err
 		}
 	}
-	fields, err := inner.fieldMap()
+	// The field map holds every signed field but the body, which is written once, straight
+	// into the inner encoding; the preimage takes its digest (sigPreimageDigest).
+	fields, err := inner.fieldMapNoBody()
 	if err != nil {
 		return nil, ack, failWrap(ReasonInvalidInput, err, "encode inner")
 	}
@@ -552,28 +575,78 @@ func seal(inner *SealedInner, recipient *EncKey, sign SignFunc, o SealOpts, hook
 	if two != nil {
 		ikid, enc2 = two.ikid, two.enc2
 	}
-	pre, err := sigPreimage(fields, enc, recipient.KID, recipient.Suite, ikid, enc2)
-	if err != nil {
-		return nil, ack, failWrap(ReasonInvalidInput, err, "signature preimage")
+	// signBody signs over the digest of body: the copy of the body in the inner encoding
+	// itself, so the signed digest and the bytes sent are one read of the caller's slice.
+	signBody := func(body []byte) ([]byte, error) {
+		pre, err := sigPreimageDigest(fields, sha256.Sum256(body), enc, recipient.KID, recipient.Suite, ikid, enc2)
+		if err != nil {
+			return nil, failWrap(ReasonInvalidInput, err, "signature preimage")
+		}
+		sig, seq := sign(pre)
+		if seq != inner.KeyStateSeq {
+			return nil, fail(ReasonInvalidInput, "signer used key_state_seq %d, inner declares %d", seq, inner.KeyStateSeq)
+		}
+		if len(sig) != SigLen {
+			return nil, fail(ReasonInvalidInput, "signer returned %d signature bytes, want %d", len(sig), SigLen)
+		}
+		return sig, nil
 	}
-	sig, seq := sign(pre)
-	if seq != inner.KeyStateSeq {
-		return nil, ack, fail(ReasonInvalidInput, "signer used key_state_seq %d, inner declares %d", seq, inner.KeyStateSeq)
-	}
-	if len(sig) != SigLen {
-		return nil, ack, fail(ReasonInvalidInput, "signer returned %d signature bytes, want %d", len(sig), SigLen)
-	}
-	if fields[keySig], err = encodeField(sig); err != nil {
-		return nil, ack, failWrap(ReasonInternalError, err, "encode sig")
-	}
+	var innerPlan *fieldPlan
+	// bodyAt and sigAt are where the inner encoding puts the body and the signature in the
+	// buffer it is written into; the signature is written there once the body is in place.
+	bodyAt, sigAt, bodyLen := -1, -1, 0
 	if hooks != nil && hooks.inner != nil {
+		fields[keyBody] = encodeBytes(inner.Body)
+		body, _ := bstrView(fields[keyBody])
+		sig, err := signBody(body)
+		if err != nil {
+			return nil, ack, err
+		}
+		fields[keySig] = encodeBytes(sig)
 		hooks.inner(fields)
+		innerPlan, err = planFields(fields)
+		if err != nil {
+			return nil, ack, failWrap(ReasonInternalError, err, "encode inner")
+		}
+	} else {
+		body := nonNil(inner.Body)
+		bodyLen = len(body)
+		innerPlan, err = planFields(fields,
+			bigField{key: keyBody, n: len(body), fill: func(dst []byte) []byte { bodyAt = len(dst); return append(dst, body...) }},
+			bigField{key: keySig, n: SigLen, fill: func(dst []byte) []byte { sigAt = len(dst); return append(dst, make([]byte, SigLen)...) }})
+		if err != nil {
+			return nil, ack, failWrap(ReasonInternalError, err, "encode inner")
+		}
 	}
-	innerBytes, err := coredet.Marshal(fields)
-	if err != nil {
-		return nil, ack, failWrap(ReasonInternalError, err, "encode inner")
+	// signIn signs the inner written into buf, when its signature is still to be written.
+	signIn := func(buf []byte) error {
+		if bodyAt < 0 {
+			return nil // signed above, on the general path of the hooks
+		}
+		if sigAt < 0 || bodyAt+bodyLen > len(buf) || sigAt+SigLen > len(buf) {
+			return fail(ReasonInternalError, "inner body or signature not where it was written")
+		}
+		sig, err := signBody(buf[bodyAt : bodyAt+bodyLen])
+		if err != nil {
+			return err
+		}
+		copy(buf[sigAt:sigAt+SigLen], sig)
+		return nil
 	}
-	w := wrapFields{body: innerBytes}
+	// With one layer the inner is written straight into the Wrap; with two it is
+	// encoded first, as the second layer's plaintext.
+	var w wrapFields
+	if two != nil || (hooks != nil && hooks.wrap != nil) {
+		if w.body, err = innerPlan.appendTo(make([]byte, 0, innerPlan.total)); err != nil {
+			return nil, ack, failWrap(ReasonInternalError, err, "encode inner")
+		}
+		if err := signIn(w.body); err != nil {
+			return nil, ack, err
+		}
+	} else {
+		w.plan = innerPlan
+	}
+	innerBytes := w.body
 	if two != nil {
 		// The inner is the layer-2 plaintext as it is, without padding: only
 		// the Wrap is padded (FS-C9, FS-C10).
@@ -582,19 +655,28 @@ func seal(inner *SealedInner, recipient *EncKey, sign SignFunc, o SealOpts, hook
 		}
 		w.ikid, w.enc2 = ikid, enc2
 	}
-	wrap, want, err := w.paddedMap()
-	if err != nil {
-		return nil, ack, failWrap(ReasonInternalError, err, "encode wrap")
-	}
+	var pt []byte
+	var want int
 	if hooks != nil && hooks.wrap != nil {
+		var wrap fieldMap
+		if wrap, want, err = w.paddedMap(); err != nil {
+			return nil, ack, failWrap(ReasonInternalError, err, "encode wrap")
+		}
 		hooks.wrap(wrap)
+		pt, err = marshalFields(wrap)
+	} else {
+		pt, want, err = w.plaintext()
 	}
-	pt, err := coredet.Marshal(wrap)
 	if err != nil {
 		return nil, ack, failWrap(ReasonInternalError, err, "encode wrap")
 	}
 	if (hooks == nil || hooks.wrap == nil) && len(pt) != want {
 		return nil, ack, fail(ReasonInternalError, "padded wrap is %d bytes, computed %d", len(pt), want)
+	}
+	if w.plan != nil {
+		if err := signIn(pt); err != nil {
+			return nil, ack, err
+		}
 	}
 	ct, err := sender.Seal(nil, pt)
 	if err != nil {
@@ -603,7 +685,7 @@ func seal(inner *SealedInner, recipient *EncKey, sign SignFunc, o SealOpts, hook
 	outer := fieldMap{}
 	for k, v := range map[uint64]any{
 		outerKeyV: uint64(EnvelopeVersion), outerKeyTo: inner.To, outerKeySuite: uint64(recipient.Suite),
-		outerKeyKID: recipient.KID, outerKeyEnc: enc, outerKeyCT: ct,
+		outerKeyKID: recipient.KID, outerKeyEnc: enc,
 	} {
 		if outer[k], err = encodeField(v); err != nil {
 			return nil, ack, failWrap(ReasonInternalError, err, "encode envelope")
@@ -614,10 +696,14 @@ func seal(inner *SealedInner, recipient *EncKey, sign SignFunc, o SealOpts, hook
 			return nil, ack, failWrap(ReasonInternalError, err, "encode envelope")
 		}
 	}
+	var b []byte
 	if hooks != nil && hooks.outer != nil {
+		outer[outerKeyCT] = encodeBytes(ct)
 		hooks.outer(outer)
+		b, err = marshalFields(outer)
+	} else {
+		b, err = marshalFields(outer, bigField{key: outerKeyCT, data: ct})
 	}
-	b, err := coredet.Marshal(outer)
 	if err != nil {
 		return nil, ack, failWrap(ReasonInternalError, err, "encode envelope")
 	}
@@ -692,6 +778,17 @@ func wellFormedItem(b []byte) bool {
 // fieldMap encodes the signed fields of in (everything except sig) into a
 // field map. checkForSeal has run.
 func (in *SealedInner) fieldMap() (fieldMap, error) {
+	m, err := in.fieldMapNoBody()
+	if err != nil {
+		return nil, err
+	}
+	m[keyBody] = encodeBytes(in.Body)
+	return m, nil
+}
+
+// fieldMapNoBody is fieldMap without the body (key 9). Seal writes the body
+// into the inner encoding itself (marshalFields), so the body is copied once.
+func (in *SealedInner) fieldMapNoBody() (fieldMap, error) {
 	m := make(fieldMap, 16+len(in.Ext))
 	put := func(k uint64, v any) error {
 		raw, err := encodeField(v)
@@ -707,7 +804,7 @@ func (in *SealedInner) fieldMap() (fieldMap, error) {
 	}{
 		{keyFrom, in.From}, {keySeq, in.KeyStateSeq}, {keyTo, in.To},
 		{keyType, in.Type}, {keyIX, in.IX}, {keyMID, in.MID},
-		{keyTS, in.TS}, {keyExp, in.Exp}, {keyBody, in.Body},
+		{keyTS, in.TS}, {keyExp, in.Exp},
 	} {
 		if err := put(f.k, f.v); err != nil {
 			return nil, err
@@ -755,6 +852,12 @@ func (in *SealedInner) fieldMap() (fieldMap, error) {
 // Layers, IKID, RK, Notices, Grant and Access, each a field here. Access,
 // RK, Notices and Grant are also in Outer and Inner, the forms Seal and
 // ParseOuter use; Open sets both to the same values.
+//
+// Inner.Body, Inner.KEL and Inner.Keys may be read in place from the plaintext
+// Open decrypted, which belongs to the result alone; a kept one of them keeps
+// that whole plaintext (body and pad included) reachable, so a caller that
+// keeps one long copies it. Inner.MID and Inner.Sig are copies. Outer.CT may
+// share memory with the envelope passed to Open (SealedEnvelope.CT).
 type Opened struct {
 	Outer SealedEnvelope
 	Inner SealedInner
@@ -928,6 +1031,9 @@ func Open(envelope []byte, selfAID string, ring KeyRing, ix IXKeyLookup) (*Opene
 type wrapFields struct {
 	ikid, enc2 []byte // both nil for one layer
 	body       []byte
+	// plan, when set (Seal, one layer), is the inner the body holds, written by
+	// plaintext straight into the Wrap; body is then nil.
+	plan *fieldPlan
 }
 
 // paddedMap returns the Wrap of w as a field map with its zero pad (FS-C9),
@@ -953,6 +1059,36 @@ func (w *wrapFields) paddedMap() (fieldMap, int, error) {
 	return m, applyPad(m), nil
 }
 
+// plaintext returns the encoded padded Wrap of w and its length: the bytes
+// marshalFields(w.paddedMap()) gives, written once. The body is copied into
+// the Wrap and the pad is left as the zero bytes of the new buffer.
+func (w *wrapFields) plaintext() ([]byte, int, error) {
+	if (w.ikid == nil) != (w.enc2 == nil) {
+		return nil, 0, errors.New("ikid and enc2 go together")
+	}
+	m := fieldMap{}
+	if w.ikid != nil {
+		m[wrapKeyIKID], m[wrapKeyEnc2] = encodeBytes(w.ikid), encodeBytes(w.enc2)
+	}
+	body := bigField{key: wrapKeyBody, data: nonNil(w.body)}
+	if w.plan != nil {
+		body = bigField{key: wrapKeyBody, n: w.plan.total, fill: func(dst []byte) []byte {
+			out, err := w.plan.appendTo(dst)
+			if err != nil {
+				return dst // the length check of appendTo reports it
+			}
+			return out
+		}}
+	}
+	// The length of the map with the body and an empty pad, as applyPad computes it.
+	base := encodedLen(m) - cborHeadLen(uint64(len(m))) + cborHeadLen(uint64(len(m)+2)) +
+		cborHeadLen(wrapKeyBody) + cborHeadLen(uint64(body.len())) + body.len() +
+		cborHeadLen(wrapKeyPad) + 1
+	target, n := padTarget(base)
+	pt, err := marshalFields(m, body, bigField{key: wrapKeyPad, zeros: n})
+	return pt, target, err
+}
+
 // decodeWrap is the Wrap decode of FS-C8: a map; no key 0, 4-20 or 22-63
 // (keys >= 64 are ignored); key 3 a byte string; keys 1 and 2 both or
 // neither, ikid KIDLen bytes and enc2 of the suite's length; key 21 present
@@ -965,18 +1101,18 @@ func decodeWrap(pt []byte) (*wrapFields, error) {
 	if k, ok := firstUnknownCritical(m, wrapKnown); ok {
 		return nil, fail(ReasonBadWrap, "wrap key %d", k)
 	}
+	// The body and the pad are read in place: pt is the plaintext Open just
+	// decrypted, and nothing else holds it.
 	var w wrapFields
-	if w.body, err = rawBytes(m, wrapKeyBody); err != nil {
+	if w.body, err = rawBytesView(m, wrapKeyBody); err != nil {
 		return nil, failWrap(ReasonBadWrap, err, "")
 	}
-	pad, err := rawBytes(m, wrapKeyPad)
+	pad, err := rawBytesView(m, wrapKeyPad)
 	if err != nil {
 		return nil, failWrap(ReasonBadWrap, err, "")
 	}
-	for _, b := range pad {
-		if b != 0 {
-			return nil, fail(ReasonBadWrap, "pad has a non-zero byte")
-		}
+	if !allZero(pad) {
+		return nil, fail(ReasonBadWrap, "pad has a non-zero byte")
 	}
 	_, hasIKID := m[wrapKeyIKID]
 	_, hasEnc2 := m[wrapKeyEnc2]
@@ -1022,7 +1158,16 @@ func decodeInner(pt []byte) (fieldMap, *SealedInner, error) {
 		*dst = v
 		errs = append(errs, err)
 	}
+	// The large byte strings are read in place: pt is a plaintext Open
+	// decrypted (the Wrap body or the second layer's plaintext), which nothing
+	// else holds. The small ones a caller is likely to keep (mid, sig) are
+	// copied, so that keeping them does not keep the plaintext.
 	byts := func(k uint64, dst *[]byte) {
+		v, err := rawBytesView(fields, k)
+		*dst = v
+		errs = append(errs, err)
+	}
+	copied := func(k uint64, dst *[]byte) {
 		v, err := rawBytes(fields, k)
 		*dst = v
 		errs = append(errs, err)
@@ -1037,13 +1182,13 @@ func decodeInner(pt []byte) (fieldMap, *SealedInner, error) {
 	text(keyTo, &in.To)
 	text(keyType, &in.Type)
 	text(keyIX, &in.IX)
-	byts(keyMID, &in.MID)
+	copied(keyMID, &in.MID)
 	unum(keyTS, &in.TS)
 	unum(keyExp, &in.Exp)
 	byts(keyBody, &in.Body)
 	optBytes(keyKEL, &in.KEL)
 	optBytes(keyKeys, &in.Keys)
-	byts(keySig, &in.Sig)
+	copied(keySig, &in.Sig)
 	for _, err := range errs {
 		if err != nil {
 			return nil, nil, failWrap(ReasonBadInner, err, "")

@@ -1,5 +1,75 @@
 # Changelog
 
+## v0.17.4 - 2026-12-13
+
+Large messages are sealed, opened and parsed with far fewer copies of the payload, and the wire
+registry describes the payload storage of the daemon's schema 4 and 5. No wire byte, golden
+vector or refusal changes; the Python cross-check reproduces every vector.
+
+### Changed
+
+- **Sealing, opening and parsing a large envelope copy the payload once at most.** The field
+  maps of the outer envelope, the Wrap and the inner went through the general CoreDet decoder
+  and encoder at every step, which copied a large byte string several times (decode, canonical
+  re-encode, and `coredet.Marshal`'s own decode of what it wrote). A field-map codec
+  (`seal/fastcodec.go`) now reads large byte strings in place and writes each encoding once into
+  a buffer of its exact size; Seal writes the inner straight into the Wrap and the body straight
+  into the inner. Every check is still made by the general path, on a skeleton of the map in
+  which each large byte string is replaced by the empty one (a definite-length byte string has
+  no rule on its content), and any input the fast path cannot classify goes to the general path,
+  which decides. For the body of a 4 MiB call (5.59 MB, a 5.64 MB envelope), measured on the
+  build host, median of five alternating runs:
+
+  | Step | v0.17.3 | v0.17.4 | Allocated |
+  |---|---|---|---|
+  | `Seal` | 128.6 ms | 54.3 ms | 94.9 MB to 17.0 MB |
+  | `Open` | 141.8 ms | 41.0 ms | 123.7 MB to 5.7 MB |
+  | `ParseOuter` | 25.8 ms | 0.03 ms | 33.9 MB to 0 |
+  | `EnvDigest` | 55.9 ms | 31.0 ms | 28.2 MB to 0 |
+  | `SetAccess` | 52.7 ms | 6.3 ms | 62.1 MB to 5.7 MB |
+  | One call as ANet makes it (sender: `Seal`, `SetAccess` twice, `EnvDigest`; receiver: `ParseOuter`, `Open`, `EnvDigest`) | 514.6 ms | 166.5 ms | 433.2 MB to 33.9 MB |
+
+  Most of what remains is the four SHA-256 passes the wire format requires (the body digest of
+  the signature preimage on each side, and env_digest on each side); this host has no SHA
+  instructions, so they cost about 31 ms each here and a fraction of that on hardware that has
+  them.
+- **`SealedEnvelope.CT` from `ParseOuter` and `Open` may share memory with the envelope passed
+  in, and `Opened.Inner.Body`, `KEL` and `Keys` may share memory with the decrypted plaintext.**
+  They do when the value is large enough for the fast path. A caller that changes the envelope
+  bytes after parsing copies `CT` first; a kept `SealedEnvelope` or `CT` keeps the whole envelope
+  reachable, and a kept `Body`, `KEL` or `Keys` keeps the whole plaintext (body and pad) reachable,
+  so a caller that keeps one long copies it. `Inner.MID` and `Inner.Sig`, which callers keep, are
+  copies, as are `KID`, `Enc` and every other decoded value.
+- **`Seal` reads the body once.** It writes `inner.Body` into the inner encoding and signs over
+  the digest of that copy, so the signed body is the body sent even if the caller's slice changes
+  while the signer runs; the inner must still not change until `Seal` returns. This costs no copy:
+  the call above measured 168.5 ms after the change (median of five runs).
+- **The registry describes the daemon's payload storage (connectivity v2 section 4.4.5).** The
+  storage section lists `outbox_blob(row_id, part, data)`, which keeps only part 2 (the current
+  version's envelope) from schema 5; `ix_blob(id, ix, digest, refs, data)` with its segment
+  lists, reference counts and migration; the nine `_ref` columns (`interaction.goal_ref`,
+  `request_doc_ref`, `result_ref`, `message.body_ref`, `attachment.data_ref`,
+  `outbox.body_ref`, `pending.delegate_ref`, `attachments_ref`, `followups_ref`), whose replaced
+  columns hold NULL or the empty value; and `outbox.body` and `outbox.envelope` as NULL from
+  schema 4. Version row V16 gives `user_version` 5 for `interactions.db` and 4 for `hub.db`.
+- **`PeerAdmission` key 4 is the admission request's `ts` rounded down to the full hour**, so
+  that `admit.cbor` dates a redemption no more finely than `exp` does.
+
+### Added
+
+- **Benchmarks of the large-message path** (`seal/bench_test.go`: `BenchmarkLargeSeal`,
+  `BenchmarkLargeOpen`, `BenchmarkLargeParse`, `BenchmarkLargeCall` at 4, 5.59 and 6 MB).
+- **Tests that the fast codec takes the general path's decisions.** Large envelopes, Wraps and
+  inners and some thirty variants of each (non-canonical and indefinite heads, keys out of order
+  or repeated, trailing or missing bytes, text that is not UTF-8, nested repeated keys, tags,
+  deep nesting) are decided alike by both paths; `marshalFields` writes the bytes of
+  `coredet.Marshal` and fails when it fails; the one-pass Wrap is the padded Wrap; `EnvDigest`
+  is the general digest; a large message seals and opens on one layer and on two; a signer that
+  changes the caller's body still yields the body it signed; an opened `MID` and `Sig` share no
+  memory with the plaintext. The fuzz
+  target `FuzzFastFieldsAgree` checks the same agreement (1.7 million inputs before release).
+  The registry tests cover the payload storage and the admission `ts`.
+
 ## v0.17.3 - 2026-12-13
 
 The wire registry lists the token client's timing file, which ANet 0.4.0 writes under

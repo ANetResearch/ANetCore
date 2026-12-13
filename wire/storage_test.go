@@ -113,3 +113,50 @@ func TestRegistryHubStorageDAckVia(t *testing.T) {
 		t.Errorf("relay_dack_via left out of the backup never list: findings %v, want [relay_dack_via]", backedUp)
 	}
 }
+
+// connectivity v2 4.4.5 (rev 5): the outbox payloads live apart from the rows. outbox_blob keeps
+// only part 2 (the envelope), every payload-sized value is an ix_blob item named by one of nine
+// _ref columns, outbox.body and outbox.envelope are NULL from schema 4, and the store is schema 5.
+func TestRegistryDaemonPayloadStorage(t *testing.T) {
+	r := reg(t)
+	daemon := map[string]*wire.Table{}
+	for _, tb := range r.Storage {
+		if tb.Where == "daemon" {
+			daemon[tb.Table] = tb
+		}
+	}
+	has := func(tb *wire.Table, s string) bool {
+		if tb == nil {
+			return false
+		}
+		return strings.Contains(strings.Join(tb.Columns, "; ")+"; "+tb.Note, s)
+	}
+	for table, want := range map[string][]string{
+		"outbox_blob": {"row_id INTEGER NOT NULL", "part INTEGER NOT NULL", "data BLOB NOT NULL", "PRIMARY KEY (row_id, part)",
+			"part 2 is the current version's envelope without outer key 7", "keeps only part 2", "SealOutboxVersion"},
+		"ix_blob": {"id INTEGER PRIMARY KEY", "ix TEXT NOT NULL", "digest BLOB NOT NULL", "refs INTEGER NOT NULL", "data BLOB NOT NULL",
+			"UNIQUE (ix, digest)", "segment list", "at most 4 levels", "ErrContentGone", "user_version to 5", "datadir_too_new",
+			"holds NULL or the empty value"},
+		"outbox": {"body (data-key ciphertext): NULL from schema 4", "envelope: NULL from schema 4", "body_ref INTEGER"},
+	} {
+		for _, s := range want {
+			if !has(daemon[table], s) {
+				t.Errorf("daemon table %s does not state %q", table, s)
+			}
+		}
+	}
+	for _, c := range []string{"interaction.goal_ref", "interaction.request_doc_ref", "interaction.result_ref", "message.body_ref",
+		"attachment.data_ref", "outbox.body_ref", "pending.delegate_ref", "pending.attachments_ref", "pending.followups_ref"} {
+		if !has(daemon["ix_blob"], c) {
+			t.Errorf("ix_blob does not name the reference column %s", c)
+		}
+	}
+	for _, v := range r.Versions {
+		if v.ID == "V16" && !strings.Contains(v.Value, "user_version = 5 for interactions.db") {
+			t.Errorf("V16 %q does not give schema 5 for interactions.db", v.Value)
+		}
+	}
+	if k := r.Object("PeerAdmission").Key(4); k == nil || !strings.Contains(k.Note, "rounded down to the full hour") {
+		t.Error("PeerAdmission key 4 does not state the rounding to the hour")
+	}
+}

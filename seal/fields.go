@@ -31,7 +31,21 @@ const (
 
 // decodeFields decodes b as a map with unsigned integer keys. Duplicate keys,
 // tags and trailing bytes are rejected by the CoreDet decoder.
+//
+// It accepts exactly what decodeFieldsSlow accepts. For a map that holds large
+// byte strings it takes the fast path (fastcodec.go), which checks the map
+// without copying them and returns values that share memory with b; on any
+// doubt it falls back to decodeFieldsSlow, which decides.
 func decodeFields(b []byte) (fieldMap, error) {
+	if m, ok := decodeFieldsFast(b); ok {
+		return m, nil
+	}
+	return decodeFieldsSlow(b)
+}
+
+// decodeFieldsSlow is decodeFields through the general CoreDet decoder and
+// encoder: every value is copied, and the map is re-encoded and compared.
+func decodeFieldsSlow(b []byte) (fieldMap, error) {
 	// A CBOR null decodes into a nil Go map without error; require a map.
 	if len(b) == 0 || b[0]>>5 != majorMap {
 		return nil, errors.New("not a CBOR map")
@@ -110,7 +124,29 @@ func rawText(m fieldMap, k uint64) (string, error) {
 	return v, nil
 }
 
+// rawBytes returns the byte-string value of key k as a new slice. A value
+// that is a canonical byte string is taken without the general decoder; any
+// other value goes through it, which refuses it as before.
 func rawBytes(m fieldMap, k uint64) ([]byte, error) {
+	if v, ok := bstrView(m[k]); ok {
+		return bytes.Clone(v), nil
+	}
+	return rawBytesSlow(m, k)
+}
+
+// rawBytesView is rawBytes without the copy: the result shares memory with
+// the value in m, which itself shares memory with the decoded input when
+// decodeFields took its fast path and is a copy otherwise. Open uses it for
+// the layer-1 ciphertext and for the large values of the plaintexts it
+// decrypted, which nothing else holds.
+func rawBytesView(m fieldMap, k uint64) ([]byte, error) {
+	if v, ok := bstrView(m[k]); ok {
+		return v, nil
+	}
+	return rawBytesSlow(m, k)
+}
+
+func rawBytesSlow(m fieldMap, k uint64) ([]byte, error) {
 	raw, ok := m[k]
 	if !ok {
 		return nil, fmt.Errorf("field %d missing", k)
@@ -150,8 +186,10 @@ func canonicalValue(raw cbor.RawMessage, v any) error {
 // A nil []byte is written as an empty byte string rather than as null, so
 // the value decodes under rawBytes.
 func encodeField(v any) (cbor.RawMessage, error) {
-	if b, ok := v.([]byte); ok && b == nil {
-		v = []byte{}
+	if b, ok := v.([]byte); ok {
+		// A byte string always decodes: its CoreDet encoding is the shortest
+		// head and the bytes (the same bytes coredet.Marshal writes).
+		return encodeBytes(b), nil
 	}
 	return coredet.Marshal(v)
 }
@@ -192,6 +230,18 @@ var cborNull = cbor.RawMessage{0xf6}
 // second layer, replacing enc2, or moving a message between one layer and two
 // changes the preimage (SI-31).
 func sigPreimage(fields fieldMap, enc, kid []byte, suite Suite, ikid, enc2 []byte) ([]byte, error) {
+	body, err := rawBytesView(fields, keyBody)
+	if err != nil {
+		return nil, err
+	}
+	return sigPreimageDigest(fields, sha256.Sum256(body), enc, kid, suite, ikid, enc2)
+}
+
+// sigPreimageDigest is sigPreimage given SHA-256 of the body: it builds the
+// preimage map from fields (whose key 9, if present, it replaces) and the
+// digest. Seal calls it with the body's digest and a field map without the
+// body, Open through sigPreimage; both build the map here.
+func sigPreimageDigest(fields fieldMap, digest [32]byte, enc, kid []byte, suite Suite, ikid, enc2 []byte) ([]byte, error) {
 	if (ikid == nil) != (enc2 == nil) {
 		return nil, errors.New("ikid and enc2 go together: both for two layers, neither for one")
 	}
@@ -205,14 +255,8 @@ func sigPreimage(fields fieldMap, enc, kid []byte, suite Suite, ikid, enc2 []byt
 		}
 		m[k] = v
 	}
-	body, err := rawBytes(fields, keyBody)
-	if err != nil {
-		return nil, err
-	}
-	digest := sha256.Sum256(body)
-	if m[keyBody], err = encodeField(digest[:]); err != nil {
-		return nil, err
-	}
+	var err error
+	m[keyBody] = encodeBytes(digest[:])
 	for k, v := range map[uint64]any{preKeyLabel: SigLabel, preKeyEnc: enc, preKeyKID: kid, preKeySuite: uint64(suite)} {
 		if m[k], err = encodeField(v); err != nil {
 			return nil, err
@@ -304,14 +348,43 @@ func padLenFor(d int) (int, bool) {
 // next Padmé length is used; the result is always a value Padme returns.
 func applyPad(wrap fieldMap) int {
 	wrap[wrapKeyPad] = cbor.RawMessage{0x40} // empty byte string
-	base := encodedLen(wrap)
-	target := Padme(base)
+	target, n := padTarget(encodedLen(wrap))
+	wrap[wrapKeyPad] = encodeBytes(make([]byte, n))
+	return target
+}
+
+// padTarget returns the Padmé length for a Wrap whose encoding with an empty
+// pad is base bytes long, and the number of zero bytes the pad then holds.
+func padTarget(base int) (target, n int) {
+	target = Padme(base)
 	for {
 		if n, ok := padLenFor(target - base); ok {
-			pad, _ := encodeField(make([]byte, n)) // a byte string always encodes
-			wrap[wrapKeyPad] = pad
-			return target
+			return target, n
 		}
 		target = Padme(target + 1)
 	}
+}
+
+// nonNil returns b, or the empty slice for a nil b, so that a big field is
+// written from data and never read as a zero count.
+func nonNil(b []byte) []byte {
+	if b == nil {
+		return []byte{}
+	}
+	return b
+}
+
+// zeroBlock is compared against a pad in blocks rather than byte by byte.
+var zeroBlock [4096]byte
+
+// allZero reports whether every byte of b is zero.
+func allZero(b []byte) bool {
+	for len(b) > 0 {
+		n := min(len(b), len(zeroBlock))
+		if !bytes.Equal(b[:n], zeroBlock[:n]) {
+			return false
+		}
+		b = b[n:]
+	}
+	return true
 }
